@@ -2291,3 +2291,10 @@ and streaming request-count tests. Tests never operate launchd or load local mod
 Pull requests and pushes run on Crow CI, a Woodpecker-based server on Shawn's Mac. `.woodpecker.yaml` installs the package with its dev extras on Python 3.12 (plus zsh) and runs `pytest -q`. A green `ci/crow/...` status on the pull request's head commit is the merge check.
 
 GitHub Actions runs the same suite independently in `.github/workflows/ci.yml`, as it always has.
+
+## CI on Crow: one build per commit (2026-12-02)
+
+Crow CI on the src box (https://ci.os.shawn-reddy.com) builds pull requests, manual
+runs and pushes to the default branch. A push to any other branch no longer builds
+on its own, because the pull request build already covers that commit. This halves
+the builds per pull request and the GitHub API calls Crow makes for them.
