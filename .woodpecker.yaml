@@ -8,4 +8,7 @@ steps:
       - python -m pip install -q -e '.[dev]'
       - pytest -q
 when:
-  event: [push, pull_request, manual]
+  - event: pull_request
+  - event: push
+    branch: ${CI_REPO_DEFAULT_BRANCH}
+  - event: manual
