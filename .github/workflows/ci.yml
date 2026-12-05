@@ -6,10 +6,11 @@ name: Backdoor CI
 # gate: the same suite that guards the router's failover, memory recall and
 # context-budget behaviour, run on every pull request.
 
+# Crow CI runs this repo's checks on every pull request and on pushes to the default
+# branch. This workflow starts only by hand, as a fallback for when Crow is down, so a
+# commit is never built twice.
 on:
-  pull_request:
-  push:
-    branches: [main]
+  workflow_dispatch:
 
 permissions:
   contents: read

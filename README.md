@@ -2298,3 +2298,10 @@ Crow CI on the src box (https://ci.os.shawn-reddy.com) builds pull requests, man
 runs and pushes to the default branch. A push to any other branch no longer builds
 on its own, because the pull request build already covers that commit. This halves
 the builds per pull request and the GitHub API calls Crow makes for them.
+
+## GitHub Actions is a by-hand fallback (2026-12-04)
+
+`.github/workflows/ci.yml` repeats checks that Crow already runs, so it no longer starts on
+pull requests or pushes and a commit is never built twice. The workflow is also switched off
+in the repo's Actions settings. To use it when Crow is down, switch it on
+(`gh workflow enable ci.yml`) and start it by hand (`gh workflow run ci.yml --ref <branch>`).
