@@ -18,6 +18,19 @@ def _write_jsonl(path: Path, records: list[dict]) -> None:
     path.write_text("".join(json.dumps(record) + "\n" for record in records))
 
 
+@pytest.fixture(autouse=True)
+def _email_accounts(monkeypatch):
+    monkeypatch.setattr(REPORT, "EMAIL_FROM", "sender-account")
+    monkeypatch.setattr(REPORT, "EMAIL_TO", "reports@example.com")
+
+
+def test_send_is_skipped_until_the_accounts_are_set(monkeypatch, capsys):
+    monkeypatch.setattr(REPORT, "EMAIL_TO", "")
+    monkeypatch.setattr(REPORT.subprocess, "run", lambda *a, **k: pytest.fail("sent an email"))
+    assert REPORT.send_weekly_email({"usd_saved": 1.0}, "2026-09-04", "2026-09-11", dry=False) is False
+    assert "SAVINGS_EMAIL_TO" in capsys.readouterr().err
+
+
 def test_scan_codex_counts_each_usage_snapshot_once_and_keeps_models_separate(tmp_path):
     total_one = {
         "input_tokens": 120,
@@ -131,6 +144,26 @@ def test_codex_plan_savings_uses_cached_rate_and_subtracts_the_plan():
     assert saved == pytest.approx(1.2)
 
 
+def test_codex_week_keeps_earlier_model_context_and_ignores_repeated_boundary_usage(tmp_path):
+    usage = {"input_tokens": 100, "output_tokens": 20, "cached_input_tokens": 10}
+    event = {"type": "event_msg", "payload": {"type": "token_count", "info": {
+        "total_token_usage": usage, "last_token_usage": usage}}}
+    _write_jsonl(tmp_path / "2026" / "session.jsonl", [
+        {"type": "turn_context", "timestamp": "2026-09-02T23:58:00Z",
+         "payload": {"model": "qwen"}},
+        {**event, "timestamp": "2026-09-02T23:59:00Z"},
+        {**event, "timestamp": "2026-09-03T00:00:01Z"},
+        {"type": "event_msg", "timestamp": "2026-09-03T00:00:02Z", "payload": {
+            "type": "token_count", "info": {"total_token_usage": {"input_tokens": 150},
+                                               "last_token_usage": usage}}},
+    ])
+    result, _ = REPORT.scan_codex(datetime(2026, 9, 3, tzinfo=timezone.utc),
+                                  sessions_dir=str(tmp_path), strict=True)
+    assert "unknown-codex" not in result
+    assert result["qwen"]["turns"] == 1
+    assert result["qwen"]["input"] == 100
+
+
 def test_openrouter_usage_is_identified_without_mixing_in_local_models():
     usage = {
         "anthropic/claude-sonnet-4": {"turns": 2},
@@ -150,6 +183,8 @@ def test_email_keeps_local_savings_separate_from_claude_and_codex_openrouter_usa
             "usd_saved": 40.0,
             "cache_rate": 50.0,
             "local_saved": 10.0,
+            "local_claude_saved": 7.0,
+            "local_codex_saved": 3.0,
             "local_turns": 2,
             "local_claude_turns": 2,
             "local_claude_tokens": 900_000,
@@ -161,18 +196,22 @@ def test_email_keeps_local_savings_separate_from_claude_and_codex_openrouter_usa
             "openrouter_codex_tokens": 2_500_000,
             "codex_saved": 30.0,
             "codex_turns": 4,
+            "llmjury": {"available": True, "avoided_usd": 30.0, "subscription_calls": 4,
+                         "calls": 0, "usd": 0.0},
         },
         "2026-08-27",
         "2026-09-03",
     )
 
-    assert "Open-source models (local) | $10.00" in body
-    assert "Codex plan | $30.00" in body
+    assert "Local agents via Codex | $3.00" in body
+    assert "Local agents via Claude | $7.00" in body
+    assert "Subscription frontier calls | $30.00" in body
+    assert "Codex plan value: $30.00" in body
     assert "Local models via Claude | 2 | 900K" in body
     assert "Local models via Codex | 1 | 300K" in body
     assert "OpenRouter via Claude | 3 | 1.2M" in body
     assert "OpenRouter via Codex | 5 | 2.5M" in body
-    assert "**Total: $40.00 saved.**" in body
+    assert "**Estimated total not spent: $40.00.**" in body
 
 
 def test_email_reports_zero_when_no_transcript_attributed_openrouter_usage():
@@ -181,6 +220,8 @@ def test_email_reports_zero_when_no_transcript_attributed_openrouter_usage():
             "usd_saved": 0.0,
             "cache_rate": 0.0,
             "local_saved": 0.0,
+            "local_claude_saved": 0.0,
+            "local_codex_saved": 0.0,
             "local_turns": 0,
             "local_claude_turns": 12,
             "local_claude_tokens": 4_000_000,
@@ -237,6 +278,21 @@ def test_is_local_still_rejects_real_cloud_models():
 def test_local_prefix_matching_is_unchanged_for_bare_tags():
     for model in ("qwen", "Qwen", "qwen3.8:27b-obliterated", "gemma3:12b", "phi4-mini:3.8b"):
         assert REPORT.is_local(model), model
+
+
+def test_scan_includes_nested_claude_subagent_usage(tmp_path, monkeypatch):
+    monkeypatch.setattr(REPORT, "PROJECTS_DIR", str(tmp_path))
+    path = tmp_path / "project" / "session" / "subagents" / "agent.jsonl"
+    path.parent.mkdir(parents=True)
+    path.write_text(json.dumps({
+        "type": "assistant", "timestamp": "2026-09-25T12:00:00Z", "requestId": "r1",
+        "message": {"id": "m1", "model": "claude-qwen-27b",
+                    "usage": {"input_tokens": 1000, "output_tokens": 100}}}) + "\n")
+    _, per_model, _, scanned, _ = REPORT.scan(
+        7, now=datetime(2026, 9, 27, tzinfo=timezone.utc))
+    assert scanned == 1
+    assert per_model["claude-qwen-27b"]["input"] == 1000
+    assert per_model["claude-qwen-27b"]["turns"] == 1
 
 
 # --- send resilience: a transient outage must not cost a week's report -------
@@ -486,6 +542,8 @@ def test_llmjury_spend_keeps_avoided_apart_from_metered(tmp_path, monkeypatch):
     ledger.write_text("".join(json.dumps(r) + "\n" for r in [
         {"ts": "2026-09-10T12:00:00+00:00", "backend": "openrouter",
          "model": "deepseek/deepseek-v4-pro", "cost_usd": 0.40},
+        {"ts": "2026-09-10T12:01:00+00:00", "backend": "ollama",
+         "model": "gemma3:12b", "cost_usd": 0.0},
         {"ts": "2026-09-10T12:05:00+00:00", "backend": "codex", "model": "gpt-5.6-sol",
          "billing": "subscription", "cost_usd": 0.0, "avoided_usd": 0.25, "estimated": True},
         {"ts": "2026-09-10T12:06:00+00:00", "backend": "claude", "model": "claude-opus-5",

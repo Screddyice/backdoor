@@ -88,7 +88,8 @@ fi
 # 4. LaunchAgents + helper on PATH.
 mkdir -p "${HOME}/Library/LaunchAgents" "${HOME}/Library/Logs" "${HOME}/.local/bin"
 for plist in com.aicollective.qwen38-mlx com.aicollective.qwen38-mlx-long; do
-  cp "$HERE/$plist.plist" "${HOME}/Library/LaunchAgents/$plist.plist"
+  # The checked-in plists use a placeholder home directory; launchd needs the real one.
+  sed "s#/Users/you#${HOME}#g" "$HERE/$plist.plist" > "${HOME}/Library/LaunchAgents/$plist.plist"
   # Re-bootstrap so an edited plist is actually picked up; launchd caches.
   launchctl bootout "gui/$(id -u)/$plist" 2>/dev/null || true
   launchctl bootstrap "gui/$(id -u)" "${HOME}/Library/LaunchAgents/$plist.plist" 2>/dev/null || true

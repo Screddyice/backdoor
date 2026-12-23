@@ -5,7 +5,8 @@ Measures usage over the trailing window from Claude and Codex transcript JSONLs
 with OpenRouter-routed turns identified from their provider/model IDs:
 
   local routing   turns served by qwen* through the :8083 router — zero cloud
-                  tokens; counterfactual is the same turn at Opus 5 pricing.
+                  tokens; counterfactual uses comparable OpenRouter rates for
+                  Codex and Claude separately.
   prompt caching  cache_read tokens billed at 0.1x input, net of the 1.25x/2x
                   write premium actually paid.
   OpenRouter      measured Claude and Codex transcript usage, kept separate
@@ -18,7 +19,7 @@ with OpenRouter-routed turns identified from their provider/model IDs:
 Every number that rests on an assumption says so in the report. A week with no
 usage reports zeros — silence is indistinguishable from a broken job.
 
-Usage: claude-savings-report.py [--days N] [--dry-run] [--no-notify]
+Usage: claude-savings-report.py [--days N] [--dry-run] [--no-notify] [--email]
 """
 import glob, json, os, re, subprocess, sys, time
 from collections import defaultdict
@@ -30,8 +31,8 @@ CODEX_SESSIONS_DIR = os.path.join(HOME, ".codex", "sessions")
 REPORT_DIR    = os.environ.get("SAVINGS_REPORT_DIR",
                                os.path.join(HOME, "projects", "docs", "reports", "claude-savings"))
 ENV_FILE      = os.path.join(HOME, "projects", ".env")
-EMAIL_FROM    = os.environ.get("SAVINGS_EMAIL_FROM_ACCOUNT", "gmail_gegger-tyken")  # admin@teamnebula.ai
-EMAIL_TO      = os.environ.get("SAVINGS_EMAIL_TO", "shawn@teamnebula.ai")
+EMAIL_FROM    = os.environ.get("SAVINGS_EMAIL_FROM_ACCOUNT", "")  # connected Gmail account id
+EMAIL_TO      = os.environ.get("SAVINGS_EMAIL_TO", "")
 
 # --- assumptions, all overridable by env ------------------------------------
 DAYS               = 7
@@ -44,6 +45,11 @@ CODEX_INPUT_PER_MTOK = float(os.environ.get("SAVINGS_CODEX_INPUT_PER_MTOK", 2.5)
 CODEX_CACHED_INPUT_PER_MTOK = float(os.environ.get("SAVINGS_CODEX_CACHED_INPUT_PER_MTOK", 0.25))
 CODEX_OUTPUT_PER_MTOK = float(os.environ.get("SAVINGS_CODEX_OUTPUT_PER_MTOK", 15.0))
 CODEX_PLAN_COST_MO = float(os.environ.get("SAVINGS_CODEX_PLAN_COST_MO", 200))
+# OpenRouter GPT-5.6 Sol listed rates at 2026-09-26. These are a comparison
+# for local Codex turns, not a claim that those turns would use OpenRouter.
+OPENROUTER_CODEX_INPUT_PER_MTOK = float(os.environ.get("SAVINGS_OPENROUTER_CODEX_INPUT_PER_MTOK", 2.0))
+OPENROUTER_CODEX_CACHED_INPUT_PER_MTOK = float(os.environ.get("SAVINGS_OPENROUTER_CODEX_CACHED_INPUT_PER_MTOK", 0.2))
+OPENROUTER_CODEX_OUTPUT_PER_MTOK = float(os.environ.get("SAVINGS_OPENROUTER_CODEX_OUTPUT_PER_MTOK", 10.0))
 # --- the $200 plan benchmark ------------------------------------------------
 PLAN_COST_MO       = float(os.environ.get("SAVINGS_PLAN_COST_MO", 200))
 # Anthropic's published guidance for Max 20x: ~24-40 Opus-hours/week.
@@ -177,6 +183,8 @@ def llmjury_spend(days, now=None):
                 if str(rec.get("billing", "")).lower() == "subscription":
                     avoided += float(rec.get("avoided_usd") or 0.0)
                     sub_calls += 1
+                elif rec.get("backend") == "ollama":
+                    continue
                 else:
                     usd += cost
                     calls += 1
@@ -245,15 +253,15 @@ def counterfactual_usd(tok, now):
     return cost_usd(t, now)
 
 
-def scan(days):
-    now = datetime.now(timezone.utc)
-    cutoff = now - timedelta(days=days)
+def scan(days, now=None, strict=False, cutoff=None):
+    now = now or datetime.now(timezone.utc)
+    cutoff = cutoff or now - timedelta(days=days)
     per_model = defaultdict(lambda: {"model": "", "input": 0, "output": 0, "cache_read": 0,
                                      "cache_w5m": 0, "cache_w1h": 0, "turns": 0})
     seen = set()
     limit_events = 0
     session_ts = defaultdict(list)   # transcript file -> [datetime]
-    files = glob.glob(os.path.join(PROJECTS_DIR, "*", "*.jsonl"))
+    files = glob.glob(os.path.join(PROJECTS_DIR, "**", "*.jsonl"), recursive=True)
     scanned = 0
     for path in files:
         try:
@@ -271,11 +279,13 @@ def scan(days):
                 try:
                     d = json.loads(line)
                 except Exception:
+                    if strict:
+                        raise ValueError(f"invalid Claude usage line in {path}")
                     continue
                 if d.get("type") != "assistant":
                     continue
                 ts = parse_ts(d.get("timestamp", ""))
-                if ts is None or ts < cutoff:
+                if ts is None or ts < cutoff or ts >= now:
                     continue
                 msg = d.get("message") or {}
                 usage = msg.get("usage") or {}
@@ -305,14 +315,17 @@ def scan(days):
     return now, per_model, session_ts, scanned, limit_events
 
 
-def scan_codex(cutoff, sessions_dir=CODEX_SESSIONS_DIR):
+def scan_codex(cutoff, sessions_dir=CODEX_SESSIONS_DIR, end=None, strict=False):
     """Read incremental Codex usage without double-counting repeated snapshots."""
     per_model = defaultdict(lambda: {"model": "", "input": 0, "output": 0,
                                      "cache_read": 0, "cache_w5m": 0,
                                      "cache_w1h": 0, "turns": 0})
     scanned = 0
-    pattern = os.path.join(sessions_dir, "**", "*.jsonl")
-    for path in glob.glob(pattern, recursive=True):
+    patterns = [os.path.join(sessions_dir, "**", "*.jsonl")]
+    if sessions_dir == CODEX_SESSIONS_DIR:
+        patterns.append(os.path.join(HOME, ".codex", "archived_sessions", "*.jsonl"))
+    paths = set().union(*(glob.glob(pattern, recursive=True) for pattern in patterns))
+    for path in paths:
         try:
             if datetime.fromtimestamp(os.path.getmtime(path), timezone.utc) < cutoff:
                 continue
@@ -326,9 +339,11 @@ def scan_codex(cutoff, sessions_dir=CODEX_SESSIONS_DIR):
                 try:
                     record = json.loads(line)
                 except Exception:
+                    if strict:
+                        raise ValueError(f"invalid Codex transcript line in {path}")
                     continue
                 ts = parse_ts(record.get("timestamp", ""))
-                if ts is None or ts < cutoff:
+                if ts is None or (end is not None and ts >= end):
                     continue
                 payload = record.get("payload") or {}
                 if record.get("type") == "turn_context":
@@ -345,6 +360,8 @@ def scan_codex(cutoff, sessions_dir=CODEX_SESSIONS_DIR):
                 if total_key in seen_totals:
                     continue
                 seen_totals.add(total_key)
+                if ts < cutoff:
+                    continue
                 bucket = per_model[model]
                 bucket["model"] = model
                 bucket["input"] += usage.get("input_tokens", 0) or 0
@@ -475,12 +492,17 @@ def build_savings_email_md(s, week_of, today):
         "",
         "| Source | $ saved | How |",
         "|---|---|---|",
-        f"| Open-source models (local) | ${s['local_saved']:,.2f} | "
-        f"{s['local_turns']} turns ran on local hardware instead of metered cloud models |",
-        f"| Codex plan | ${s['codex_saved']:,.2f} | "
-        f"{s['codex_turns']} measured responses valued at metered API rates, net of the plan |",
+        f"| Local agents via Codex | ${s['local_codex_saved']:,.2f} | "
+        f"{s['local_codex_turns']} measured turns; OpenRouter GPT-5.6 Sol rate snapshot |",
+        f"| Local agents via Claude | ${s['local_claude_saved']:,.2f} | "
+        f"{s['local_claude_turns']} measured turns; OpenRouter {COUNTERFACTUAL} rate snapshot |",
+        (f"| Subscription frontier calls | ${s['llmjury']['avoided_usd']:,.2f} | "
+         f"{s['llmjury']['subscription_calls']} estimated llm-jury calls that avoided OpenRouter billing |"
+         if (s.get('llmjury') or {}).get('available') else
+         "| Subscription frontier calls | Unknown | llm-jury ledger unavailable |"),
         "",
-        f"**Total: ${s['usd_saved']:,.2f} saved.**",
+        f"**Estimated total not spent: ${s['usd_saved']:,.2f}.**",
+        f"Codex plan value: ${s['codex_saved']:,.2f}; this is separate from savings.",
         "",
         f"(Not counted above: {s['cache_rate']:.1f}% of input tokens ran from cache this week — "
         f"real efficiency, but not $ saved, since the plan is flat-rate with no per-token bill.)",
@@ -540,6 +562,9 @@ def _transient_send(result):
 
 
 def send_weekly_email(savings, week_of, today, dry):
+    if not (EMAIL_FROM and EMAIL_TO):
+        print("email skipped: set SAVINGS_EMAIL_FROM_ACCOUNT and SAVINGS_EMAIL_TO", file=sys.stderr)
+        return False
     key = None
     try:
         with open(ENV_FILE) as fh:
@@ -550,7 +575,7 @@ def send_weekly_email(savings, week_of, today, dry):
     if not key:
         print("email skipped: TMN_COMPOSIO_API_KEY not found", file=sys.stderr)
         return False
-    subject = (f"${savings['usd_saved']:,.0f} not spent this week — AI model report "
+    subject = (f"${savings['usd_saved']:,.2f} not spent this week — AI model report "
                f"({week_of} to {today})")
     body_html = md_to_html(build_savings_email_md(savings, week_of, today))
     if dry:
@@ -604,7 +629,10 @@ def main():
         days = int(sys.argv[sys.argv.index("--days") + 1])
     dry = "--dry-run" in sys.argv
     notify = "--no-notify" not in sys.argv and not dry
-    send_email = "--no-email" not in sys.argv
+    # The scheduled email uses a complete local snapshot. A manual run must
+    # opt in explicitly so this narrower transcript report cannot mail an
+    # undercount when standalone Qwen has run.
+    send_email = "--email" in sys.argv and "--no-email" not in sys.argv
     sent = False
 
     now, per_model, session_ts, scanned, limit_events = scan(days)
@@ -623,7 +651,13 @@ def main():
     # 1. local routing savings
     local_tokens = sum(t["input"] + t["output"] + t["cache_read"] + t["cache_w5m"] + t["cache_w1h"]
                        for t in local.values())
-    local_saved = sum(counterfactual_usd(t, now) for t in local.values())
+    local_claude_saved = sum(counterfactual_usd(t, now) for t in claude_local.values())
+    local_codex_saved = codex_plan_savings(
+        codex_local, input_per_mtok=OPENROUTER_CODEX_INPUT_PER_MTOK,
+        cached_input_per_mtok=OPENROUTER_CODEX_CACHED_INPUT_PER_MTOK,
+        output_per_mtok=OPENROUTER_CODEX_OUTPUT_PER_MTOK,
+        weekly_plan_cost=0)[0]
+    local_saved = local_claude_saved + local_codex_saved
     local_turns = sum(t["turns"] for t in local.values())
     local_claude_turns = sum(t["turns"] for t in claude_local.values())
     local_claude_tokens = sum(t["input"] + t["output"] + t["cache_read"]
@@ -740,8 +774,8 @@ def main():
         "| Source | Tokens | $ | Basis |",
         "|---|---|---|---|",
         f"| Open-source models (local) | {fmt_tok(local_tokens)} | ${local_saved:,.2f} | "
-        f"{local_turns} Claude/Codex turns served locally; counterfactual = {COUNTERFACTUAL} "
-        f"pricing (tokens measured) |",
+        f"{local_turns} Claude/Codex turns served locally; Claude uses OpenRouter "
+        f"{COUNTERFACTUAL} and Codex uses OpenRouter GPT-5.6 Sol rate snapshots |",
         (f"| Frontier escalations on a subscription | — | ${avoided_usd:,.2f} | "
          f"{jury['subscription_calls']} llm-jury escalation(s) the Codex/Claude CLI absorbed "
          f"instead of OpenRouter billing them (estimated: the CLIs return text, not token counts) |"
@@ -849,6 +883,8 @@ def main():
     if send_email:
         savings = {"usd_saved": usd_saved, "cache_rate": cache_rate,
                   "local_saved": local_saved, "local_turns": local_turns,
+                  "local_claude_saved": local_claude_saved,
+                  "local_codex_saved": local_codex_saved,
                   "local_claude_turns": local_claude_turns,
                   "local_claude_tokens": local_claude_tokens,
                   "local_codex_turns": local_codex_turns,
@@ -885,6 +921,8 @@ def main():
         subprocess.run(["osascript", "-e",
                         f'display notification "{msg}" with title "AI model savings report"'],
                        capture_output=True)
+    if send_email and not dry and not sent:
+        raise SystemExit(1)
 
 
 if __name__ == "__main__":

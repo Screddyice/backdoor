@@ -6,7 +6,7 @@ from pathlib import Path
 import httpx
 import pytest
 
-from src.proxy import codex_routes, compute_lease
+from src.proxy import codex_routes, compute_lease, routes
 from src.proxy.app import create_app
 from src.proxy.config import Settings, get_settings
 from src.proxy.failover import FailoverBreaker
@@ -97,6 +97,82 @@ async def test_local_request_accept_matches_response_mode(
 
     assert requests[0].headers["accept"] == expected_accept
     assert requests[0].headers["accept-encoding"] == "identity"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("method", "path"),
+    [
+        ("GET", "/backend-api/codex"),
+        ("GET", "/backend-api/codex/"),
+        ("GET", "/backend-api/codex/unknown"),
+        ("POST", "/backend-api/codex/unknown/nested?x=1"),
+        # Known path, wrong method: a partial match must not fall through either.
+        ("POST", "/backend-api/codex/models"),
+        ("GET", "/backend-api/codex/responses"),
+        ("DELETE", "/backend-api/codex/responses/compact"),
+        ("OPTIONS", "/backend-api/codex/responses"),
+        ("HEAD", "/backend-api/codex/models"),
+        # The rest of ChatGPT's API shares the same login.
+        ("GET", "/backend-api"),
+        ("GET", "/backend-api/wham/usage"),
+        # A doubled or encoded slash, or different case, is still ChatGPT's API.
+        ("GET", "http://backdoor.test//backend-api/codex/unknown"),
+        ("GET", "/backend-api%2Fcodex/unknown"),
+        ("GET", "/Backend-API/codex/unknown"),
+    ],
+)
+async def test_unsupported_chatgpt_paths_never_reach_anthropic(
+    codex_app, monkeypatch, method, path
+):
+    app, settings, _ = codex_app
+    settings.router_mode = "hybrid"
+    leaked = []
+
+    def anthropic(request: httpx.Request) -> httpx.Response:
+        leaked.append((str(request.url), request.headers.get("authorization")))
+        return httpx.Response(418, stream=BytesStream(b"wrong upstream"))
+
+    upstream = httpx.AsyncClient(
+        base_url="https://anthropic.test", transport=httpx.MockTransport(anthropic)
+    )
+    monkeypatch.setattr(routes, "_upstream_client", upstream)
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://backdoor.test"
+    ) as client:
+        response = await client.request(
+            method, path, headers={"authorization": "Bearer chatgpt-marker"}
+        )
+    await upstream.aclose()
+
+    assert leaked == []
+    assert response.status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_other_unknown_paths_still_pass_through_to_anthropic(
+    codex_app, monkeypatch
+):
+    app, settings, _ = codex_app
+    settings.router_mode = "hybrid"
+    seen = []
+
+    def anthropic(request: httpx.Request) -> httpx.Response:
+        seen.append(request.url.path)
+        return httpx.Response(200, stream=BytesStream(b"{}"))
+
+    upstream = httpx.AsyncClient(
+        base_url="https://anthropic.test", transport=httpx.MockTransport(anthropic)
+    )
+    monkeypatch.setattr(routes, "_upstream_client", upstream)
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://backdoor.test"
+    ) as client:
+        response = await client.get("/v1/files")
+    await upstream.aclose()
+
+    assert response.status_code == 200
+    assert seen == ["/v1/files"]
 
 
 @pytest.mark.asyncio
@@ -555,7 +631,7 @@ async def test_eligible_cloud_failure_uses_fresh_memory_backed_qwen_request(
     assert len(local_calls) == 1
     local_payload = json.loads(local_calls[0].content)
     rendered = json.dumps(local_payload)
-    assert local_payload["model"] == "qwen3.8:27b-obliterated"
+    assert local_payload["model"] == "qwen3.5:4b-64k"
     assert "active task" in rendered
     assert "Replica continuity marker" in rendered
     assert "bounded result" in rendered
@@ -568,7 +644,7 @@ async def test_eligible_cloud_failure_uses_fresh_memory_backed_qwen_request(
     assert breaker.open is True
     assert claims == [
         (
-            "qwen3.8:27b-obliterated",
+            "qwen3.5:4b-64k",
             {"source": "codex-failover", "ttl_seconds": 600},
         )
     ]
@@ -1574,7 +1650,7 @@ async def test_local_request_reserves_qwen_before_its_stream_is_iterated(
     assert await anext(stream) == SSE
     await stream.aclose()
     assert unloaded == [
-        ("http://127.0.0.1:11434/v1", "qwen3.8:27b-obliterated")
+        ("http://127.0.0.1:11434/v1", settings.codex_local_model)
     ]
 
 
@@ -1849,3 +1925,33 @@ async def test_the_codex_local_path_hands_its_tier_back():
     assert codex_routes._held_tier is None
     assert not tier_lock.waiting(*held), "the Codex path kept the tier locked"
     tier_lock.reset()
+
+
+async def test_default_4b_failover_does_not_supervise_27b_runtime(
+    codex_app, monkeypatch, tmp_path
+):
+    _, settings, _ = codex_app
+    settings.qwen_memory = False
+    breaker = one_shot_breaker(tmp_path)
+    breaker.record_failure("HTTP 503")
+    sent = []
+
+    async def forbidden(_profile):
+        raise AssertionError("4B must not start or stop the 27B runtime")
+
+    async def prepare(payload, _settings):
+        return payload
+
+    async def send(payload, _settings):
+        sent.append(payload)
+        return httpx.Response(200, stream=BytesStream(SSE))
+
+    monkeypatch.setattr(codex_routes.mlx_admin, "resolve_profile", forbidden)
+    monkeypatch.setattr(codex_routes, "prepare_codex_external_context", prepare)
+    monkeypatch.setattr(codex_routes, "_send_local", send)
+    response = await codex_routes._serve_local(
+        json.loads(FIXTURE.read_text()), settings, breaker, "4b-default", 0.0,
+    )
+    async for _ in response.body_iterator:
+        pass
+    assert sent[0]["model"] == "qwen3.5:4b-64k"

@@ -11,6 +11,26 @@
 
 ### Claude Code is the best coding agent ever built. The model underneath is optional.
 
+## Qwen model selection
+
+Backdoor defaults to **Qwen3.5 4B** (`qwen3.5:4b-64k`) for `qwen`,
+`qwen lean`, `/model qwen`, and Claude and Codex failover.
+Select **27B** with `qwen 27b`, `/model Qwen 27b`, or `/model qwen-27b`.
+Model aliases ignore case. The old `qwen38-obliterated` and `qwen38-action`
+aliases no longer select a local model; use `qwen-27b` for the GGUF 27B.
+The MLX profile remains available for manual profile administration.
+
+Claude failover uses the 64K 4B profile up to 54,000 estimated input tokens,
+then the 256K 4B profile. The working-set guard trims eligible history first.
+Codex failover uses the 64K 4B tag with its existing conservative 32K context
+budget. Neither default failover path selects 27B.
+
+Existing installations need the source update and any saved model overrides
+updated together: `FAILOVER_PROFILE=local-qwen4b` and
+`CODEX_LOCAL_MODEL=qwen3.5:4b-64k`. The QA deployment controller applies both
+overrides with the merged release.
+
+
 **Backdoor lets you run Claude Code against any AI — DeepSeek, Groq, Ollama, OpenRouter, or your own local model. Same UI. Same tools. Same agentic loops. Zero lock-in.**
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
@@ -138,10 +158,102 @@ python3 scripts/claude-savings-report.py --days 7   # print a report
 python3 scripts/claude-savings-report.py --dry-run   # preview, writes and emails nothing
 ```
 
-Optional weekly email delivery goes through Gmail via Composio (`SAVINGS_EMAIL_TO`,
-`SAVINGS_EMAIL_FROM_ACCOUNT`); pass `--no-email` to skip it.
+`scripts/weekly-savings-delivery.py` runs the scheduled email. A Mac LaunchAgent
+collects a fixed Sunday 19:07 to Sunday 19:07 Pacific week after it closes.
+It reads Claude and Codex transcripts, completed Qwen Code sessions from
+`~/.qwen/usage_record.jsonl`, and the llm-jury ledger. It fetches current
+the Mac's configured Codex default and Claude Opus 5 prices from OpenRouter's
+public model catalog. `SAVINGS_CODEX_MODEL` can pin a published baseline;
+otherwise the collector reads the top-level model in `~/.codex/config.toml`
+(`SAVINGS_CODEX_CONFIG` overrides that path). Missing model configuration or
+catalog pricing defers the report instead of substituting a stale model. Each
+snapshot records the selected model and rates.
+The collector writes an atomic JSON snapshot under
+`~/.claude/state/weekly-savings/` and sends that snapshot over SSH to the
+Screddy Hermes host. The schema-4 email leads with measured offloaded input/output
+tokens and **estimated net Codex subscription value preserved**. It allocates a
+nominal weekly subscription budget across recorded workload:
 
-**The send retries, but only where a retry is safe.** This job fires once a week, so a transport
+`gross value = nominal monthly budget × 12 / 52 × offloaded weighted workload /
+(recorded cloud Codex weighted workload + offloaded weighted workload)`
+
+`net value = gross value - native OpenRouter/JEV/Jury spend`
+
+The current billing-confirmed Pro 200 or Pro 500 tier label supplies the nominal
+USD/month assumption. The email labels this assumption; it is not an invoice,
+tax-inclusive payment, refund, historical tier price, or billing-period proration.
+Cached input is included in raw input, not added twice. Every path uses the same
+Codex model's input/output/cache rates as weights, not as the dollar headline.
+The estimate retains negative net value. Missing cloud usage means unavailable,
+not 100% savings.
+
+This measures the value of workload offloaded, not actual subscription cash
+savings or measured quota. Different tokenizers, repeated council candidates,
+and differing prompts mean native offloaded tokens do not prove an equal Codex
+token count or task outcome. The report separately shows unchanged-plan cash
+difference as zero minus provider spend, and never infers avoided upgrades,
+credit purchases, or refunds. It recomputes the allocation before dispatch to
+reject inconsistent snapshots.
+
+The collector identity-checks the billing Gmail account and reads OpenAI plan
+confirmation emails. A pending downgrade remains pending; after its scheduled
+date, delivery requires fresh confirmation rather than assuming it took effect.
+Private accounts and hosts have no defaults. Set `SAVINGS_EMAIL_FROM_ACCOUNT`, `SAVINGS_EMAIL_TO`,
+`SAVINGS_BILLING_EMAIL`, `SAVINGS_REMOTE_SSH` and `SAVINGS_JEV_REMOTE_SSH`; the scripts name any that is
+missing and stop. `SAVINGS_BILLING_ACCOUNT` defaults to the sender account. No nominal plan name is treated as
+an invoice, and unrelated plan changes add no model-routing savings.
+
+The usage diagnostics compare local Codex, local Claude,
+standalone Qwen, LLM-Jury local council, LLM-Jury OpenRouter, and JEV with one
+Codex-only token-volume baseline. It subtracts native provider spend, preserves
+negative savings, and excludes subscription frontier value from savings because
+Codex subscription calls occur in both workflows. JEV receipts combine the
+desktop `~/.config/jev/usage.jsonl` (`SAVINGS_JEV_USAGE` overrides it) and that
+same path on the host named by `SAVINGS_JEV_REMOTE_SSH`.
+The collector never reads either service's OpenRouter credential.
+Native JEV receipts use UTC timestamps ending in `Z`. The collector normalizes
+that suffix before parsing so the Mac LaunchAgent's Python 3.9 can read the
+same receipts as newer Python runtimes. Invalid timestamps still block delivery.
+OpenRouter is JEV-only; the Jury OpenRouter row audits historical receipts, not a generation route.
+Both provider receipts use native token counts, and JEV request IDs deduplicate
+exports. Install the JEV receipt release on both JEV hosts and the LLM-Jury
+local-token release on the Mac before enabling schema-4 delivery. A missing JEV ledger defers
+delivery instead of claiming zero spend. The Mac needs working SSH/IAP access
+to that host when collecting a snapshot.
+The collector LaunchAgent includes the installed Composio CLI and Homebrew's
+executable paths so billing reads and the SSH `gcloud` IAP proxy work outside an
+interactive shell.
+
+The diagnostic amounts estimate API charges for equal token volume, not task-level
+quality equivalence or cash saved on a flat-rate Codex subscription. Schema-1/2/3
+snapshots cannot dispatch through schema 4. Earlier JEV and
+local-council calls have no receipt and remain excluded. Hardware, electricity,
+uninstrumented local diff checks, unlogged local models and Codex frontier calls,
+router failover remain explicit coverage gaps. Missing workload can skew the
+allocation estimate.
+
+Remote Hermes checks hourly and sends on Monday at 19:07 Pacific if the
+snapshot covers the complete week and is no more than 24 hours old. If the Mac
+was closed or a source or price lookup failed, Hermes waits for the next fresh
+snapshot. The window ends Thursday at 19:07 Pacific, three days after the
+normal send. Hermes then records a skipped week. It records an attempted send
+before calling Gmail, so an uncertain Gmail result cannot cause an automatic
+duplicate. The email labels its dollars as OpenRouter-equivalent charges for
+measured token volume less metered OpenRouter spend; it does not claim a reduction
+in a flat-rate bill. It rejects legacy or mismatched-window snapshots and uses
+explicit Pacific-week boundaries through daylight-saving changes.
+
+The older Sunday Mac Hermes cron and LaunchAgent must stay disabled. Install
+`deploy/com.screddy.weekly-savings-collector.plist` as a Mac LaunchAgent (replace `/Users/you` first) and
+the scripts on the Mac and Screddy Hermes host. Register the remote
+`scripts/hermes-weekly-savings.sh` with Hermes cron at `7 * * * *` in no-agent
+mode. The remote host uses its existing Gmail connection through the local
+Composio CLI.
+
+The older `scripts/claude-savings-report.py` remains a manual transcript report.
+It requires `--email` to send and does not include standalone Qwen sessions.
+
+**The manual report retries, but only where a retry is safe.** The old job fired once a week, so a transport
 blip at that moment used to cost the entire report: a single `getaddrinfo ENOTFOUND
 backend.composio.dev` meant the report was written to disk, the mail never left, and the only
 evidence was a `.err` file nobody opens. That is how the weekly mail went dark. The send now makes
@@ -260,6 +372,18 @@ If a new AI provider launches tomorrow, you can use it with Backdoor the same da
 Set `TELEGRAM_BOT_TOKEN` and `TELEGRAM_ALLOWED_USER_ID` in `.env` and you can trigger Claude Code sessions from Telegram. Send a prompt from your phone, get the output back in chat.
 
 ---
+
+## Saved HyperCrawl sessions in connected apps
+
+The HyperCrawl product gateway exposes `get_v1_sessions` and URL-only
+`post_v1_crawl` to its authenticated read clients, alongside public search and
+public crawl. Session listing returns domains, counts and save times; authenticated
+crawls apply the gateway tenant's existing cookies on the HyperCrawl server.
+Clients cannot supply cookies or a different tenant, import/delete sessions, or
+invoke browser actions through this read policy. Cookie values remain on the server.
+
+Verify the gateway with `uv run pytest tests/test_products_mcp_read_policy.py`.
+An app that cached the older public-only catalog should refresh its tool list.
 
 ## Running the tests
 
@@ -413,28 +537,26 @@ whether DNS answers cannot be answered from a cache of the times it did.
 
 ## Model tags are custom builds, not pulls
 
-The failover tiers exist on no registry. Build them:
+Build the two 4B tags for default Qwen sessions and failover:
 
 ```bash
-# 1. The 27B failover tier
-ollama pull hf.co/OBLITERATUS/Qwen3.8-27B-OBLITERATED:Q4_K_M   # ~17 GB
-ollama create qwen3.8:27b-obliterated \
-  -f modelfiles/bare/qwen3.8-27b-obliterated.Modelfile
-
-# 2. The 256K escalation tier, for sessions too large for the 27B's window
-ollama pull qwen3.5:4b                                          # registry base
-modelfiles/build.sh qwen3.5-4b-256k.Modelfile                   # -> qwen3.5:4b-256k
+ollama pull qwen3.5:4b
+modelfiles/build.sh qwen3.5-4b-64k.Modelfile qwen3.5-4b-256k.Modelfile
 ```
 
-Use `modelfiles/build.sh` for the 256K tag rather than a raw `ollama create`: it bakes in the
-shared system prompt from `prompts/`, which a plain create would omit.
+The build script includes the shared system prompt. Both tags are needed for
+Claude's size-based failover ladder. The 256K tag serves sessions that remain
+too large after the working-set guard runs.
 
-The custom Modelfile for the 27B is required, not cosmetic: the source GGUF's template carries no
-tool contract, so Ollama returns 400 to any request carrying tools without it.
+Build the 27B tag only for explicit `qwen 27b` sessions:
 
-Both tags are needed. `pick_failover_profile` escalates to `qwen3.5:4b-256k` when a session is too
-large for the 27B's 32K window, so building only the first tag leaves the escalation path 404ing
-on exactly the long sessions that need it most.
+```bash
+ollama pull hf.co/OBLITERATUS/Qwen3.8-27B-OBLITERATED:Q4_K_M
+ollama create qwen3.8:27b-obliterated \
+  -f modelfiles/bare/qwen3.8-27b-obliterated.Modelfile
+```
+
+Its custom Modelfile supplies the tool contract required by Ollama.
 
 Build from the **GGUF** tag, never int4/MLX — the MLX engine ignores `num_ctx` and loads a 262144
 window that grows toward 32 GB. Verify with `ollama ps`, not `ollama show --parameters`.
@@ -446,7 +568,7 @@ clean handoff into a model that is not there, which reads exactly like a broken 
 
 ## Failover stands down when another process owns the GPU
 
-A deliberate `qwen` session loads the 27B — roughly **17 GB resident on a 36 GB host** — and
+An explicit `qwen 27b` session loads the 27B — roughly **17 GB resident on a 36 GB host** — and
 publishes an exclusive lease under `~/.backdoor/compute-leases/` so other local-compute
 consumers stand down. The router published leases of its own and never read anyone else's,
 which left one real hole: **lose your connection during a Qwen session and failover would
@@ -505,16 +627,15 @@ Token counts only pick a local-model failover profile, so an estimate costs prec
 threshold and nothing else. Override the cache location with `TIKTOKEN_CACHE_DIR`.
 
 A restart still severs requests already in flight. Those sessions recover on their next retry, or
-at once with Esc and resend. Claude and Codex agents must not restart this service: the router is
-their repair path, so a failed restart can strand both clients. Machine-level pre-tool hooks block
-live launchd, deploy-checkout, dependency, and process mutations while leaving read-only health
-checks available.
+at once with Esc and resend. QA Assist deploys through the independent controller described
+below. Machine hooks continue to block ad hoc live launchd, checkout, dependency, and process
+mutations; read-only health checks remain available.
 
 **The router is serving code you did not just edit**
 The `:8083` router runs from a *separate* deploy checkout (`backdoor-service`), in detached HEAD,
-not from your dev clone. Editing the dev clone changes nothing until a human performs a live
-deployment from an independent Terminal session. Agents may inspect the checkout and prepare a
-tested commit, but the live checkout and launchd job are user-operated control-plane state.
+not from your dev clone. Editing the dev clone changes nothing until QA Assist merges the PR
+and the local release controller applies its GitHub Deployment. Shawn can also deploy from an
+independent Terminal session. Agents prepare changes in source worktrees.
 
 A dev-clone process started by hand on the same port hides this completely, because it answers
 first and serves current code. Kill it and the stale service takes over, which reads as a sudden
@@ -601,9 +722,11 @@ Leave `model_context_window` and `model_auto_compact_token_limit` unset. Codex u
 
 While ChatGPT inference works, Backdoor relays the original request, OAuth headers, response status, and SSE bytes. Backdoor sends cloud traffic without parsing it or applying Qwen's 32K check. ChatGPT enforces the selected cloud model's input limit. Codex compaction requests also stay on the ChatGPT relay. Codex sends account, plugin, and other hosted traffic to ChatGPT because Backdoor replaces the inference provider alone.
 
+Backdoor relays three Codex endpoints: `GET /models`, `POST /responses` and `POST /responses/compact`. Any other request under `/backend-api` gets a `404` from Backdoor. It is never passed on to Anthropic, because it carries your ChatGPT login.
+
 The relay accepts request bodies up to 64 MiB by default. This is a transport safety ceiling, not a model token limit. Set `CODEX_MAX_REQUEST_BYTES` only when a client must send a larger encoded request.
 
-After an eligible failure persists for 20 seconds, the Codex breaker routes the turn to `qwen3.8:27b-obliterated` through Ollama. Transport failures and `429,500,502,503,504,529` responses count. HTTP `400`, `401`, and `403` never count, so a malformed request or broken login remains visible instead of being hidden by Qwen.
+After an eligible failure persists for 20 seconds, the Codex breaker routes the turn to `qwen3.5:4b-64k` through Ollama. Transport failures and `429,500,502,503,504,529` responses count. HTTP `400`, `401`, and `403` never count, so a malformed request or broken login remains visible instead of being hidden by Qwen.
 
 Cloudflare can also lose a valid provider route and return a bare `404` with a
 `cf-ray` header. Backdoor counts that unstructured response as outage evidence
@@ -692,12 +815,10 @@ Hybrid failover is opt-in, and the quick-start paths (`./backdoor`, `run.sh`) do
 1. **Run the router in hybrid mode.** `ROUTER_MODE=hybrid PORT=8083` in the service environment (the committed launchd example at `deploy/com.screddy.backdoor-router.plist.example` carries the full set).
 2. **Build the failover tiers.** They are custom Ollama tags, not registry pulls:
    ```bash
-   ollama pull hf.co/OBLITERATUS/Qwen3.8-27B-OBLITERATED:Q4_K_M   # ~17 GB
-   ollama create qwen3.8:27b-obliterated -f modelfiles/bare/qwen3.8-27b-obliterated.Modelfile
    ollama pull qwen3.5:4b
-   ollama create qwen3.5:4b-256k -f modelfiles/qwen3.5-4b-256k.Modelfile
+   modelfiles/build.sh qwen3.5-4b-64k.Modelfile qwen3.5-4b-256k.Modelfile
    ```
-   The custom Modelfile is required: the source GGUF's template lacks the Ollama tool contract, so an unmodified pull 400s on every request that carries tools. Without the tags the breaker opens and every failover fails at Ollama — which reads as a broken agent rather than a missing model.
+   Missing tags make failover fail at Ollama even when the breaker opens.
 3. **Put a session in the path.** `ANTHROPIC_BASE_URL=http://127.0.0.1:8083 claude` is the simple form and costs you Remote Control; the forward proxy below keeps it.
 
 To test without cutting the network: set `ANTHROPIC_UPSTREAM=http://127.0.0.1:9` on the router so every upstream connection is refused, then send two turns ~20 seconds apart. The second turn answers locally, and `proxy.log` shows `⇢ FAILOVER`.
@@ -751,7 +872,7 @@ Deploying the router is a fast-forward and a restart, and on 2026-09-03 doing it
 - it verifies the **new** code is running by finding the startup marker in the log written *after* the restart, not merely that something restarted
 - it rolls back and restarts again automatically when that verification fails
 
-The restart itself is not in the file. It arrives in `RESTART_CMD`, supplied by whoever runs the deploy, because operating this machine's live control plane is a human's job and the repo should not encode one host's launch agent.
+The restart itself is not in the file. It arrives in `RESTART_CMD`, supplied by whoever runs the deploy, for this legacy manual deployment path. QA Assist uses the separate controller below.
 
 ```bash
 RESTART_CMD='<restart the router>' scripts/deploy-router.sh <service-checkout-dir> [ref]
@@ -1043,9 +1164,9 @@ must copy that `SoftResourceLimits` block, switch `ProgramArguments` to
 `PORT` environment keys shown in the example. The startup-safe launcher creates bounded logging
 before uvicorn imports the application. Replace every `/Users/you` placeholder before installing
 the file. `kickstart` does not reload a changed plist. Boot out the loaded definition, bootstrap
-the file. Applying a changed launch agent is a live control-plane operation. Do it only from an
-independent Terminal session with direct-cloud rescue access and a rollback copy already in place.
-After the user-operated change, inspect the applied limit with:
+the file. Applying a changed launch agent is a live control-plane operation. Apply it through the QA controller or an
+independent Terminal session with direct-cloud rescue access and a rollback copy.
+After deployment, inspect the applied limit with:
 
 ```bash
 launchctl print gui/$(id -u)/com.screddy.backdoor-router | grep -A3 resource-limits
@@ -1149,7 +1270,7 @@ Bare mode attacks the other term. Before the request goes to Ollama, Backdoor dr
 answer in 3.6s on qwen3.5:27b, ending in a real tool call
 ```
 
-That is what lets the default tier be a 27B rather than a 4B without repeating the prefill regression. The two changes belong together: switch bare mode off and leave the 27B in place, and you rebuild the original failure on a much larger model.
+Bare mode also keeps explicit 27B sessions within their smaller window. The two changes belong together: switch bare mode off and leave the 27B in place, and you rebuild the original failure on a much larger model.
 
 **Built-in tools survive; MCP tools do not.** `Read`, `Edit`, `Bash`, `Glob`, `Grep`, `WebSearch`, and `WebFetch` are Claude Code tools rather than MCP integrations, so bare mode keeps them. A deliberate local Qwen session can search or fetch when the Mac has internet access, and Bash can call public HTTP APIs with `curl`. If a network call fails, Qwen continues with local tools. True breaker failover gets an explicit offline prompt because the breaker opens only after the connectivity probe confirms that the host cannot reach the internet.
 
@@ -1186,9 +1307,8 @@ Set it only on profiles whose windows assume a stripped prompt. The 64K
 
 | `/model` name | Profile | Model | Window | Stripped |
 |---|---|---|---|---|
-| `qwen` | `local-qwen38-obliterated` | Qwen3.8-27B OBLITERATED Q4_K_M (GGUF) | 32K | yes |
-| `qwen38-obliterated` | `local-qwen38-obliterated` | the same tier, named directly | 32K | yes |
-| `qwen38-action` | `local-qwen38-action` | action-tuned MLX rollback | 64K | yes |
+| `qwen` | `local-qwen4b` | `qwen3.5:4b-64k` | 64K | yes |
+| `Qwen 27b`, `qwen-27b` | `local-qwen38-obliterated` | `qwen3.8:27b-obliterated` | 32K | yes |
 | `qwen-fast` | `local-fast` | `qwen3.5:4b-64k` | 64K | no |
 
 The `qwen-9b` and `qwen-stock` routes were removed with the local Qwen 3.5 9B
@@ -1277,7 +1397,7 @@ Every launcher needs its own client policy because Claude Code and Codex calcula
 
 The mid-session Claude path cannot change its process environment after `/model` runs. Its router guard supplies the hard boundary. Known Claude model IDs keep their native compaction policy, and cloud output remains uncapped.
 
-The backend must also return usable summary text. On 2026-08-28 the action-tuned MLX tier reached Claude Code's client limit at 32K. The compact request itself was small: 994 backend tokens. MLX generated nine tokens, all inside its inline thinking block. `PROVIDER_STRIP_INLINE_THINKING=true` removed those tokens and Claude Code received an empty summary twice. The default route now uses the OBLITERATED Q4_K_M GGUF. Its OpenAI endpoint returned an ordinary answer alongside internal reasoning in live compaction testing. The MLX checkpoint remains available as `qwen38-action` for measured action-contract work.
+The backend must also return usable summary text. On 2026-08-28 the action-tuned MLX tier reached Claude Code's client limit at 32K. The compact request itself was small: 994 backend tokens. MLX generated nine tokens, all inside its inline thinking block. `PROVIDER_STRIP_INLINE_THINKING=true` removed those tokens and Claude Code received an empty summary twice. The explicit 27B route uses the OBLITERATED Q4_K_M GGUF. Its OpenAI endpoint returned an ordinary answer alongside internal reasoning in live compaction testing. The MLX checkpoint remains available through the `local-qwen38-action` profile for manual administration.
 
 #### Memory is the other half of a small window
 
@@ -1314,7 +1434,7 @@ The runtime interlock follows the same placement rule. Profiles that manage a la
 
 The general lesson: `router_mode` is a real fork in this file, and a guard is only as good as the branch it sits in. Verify a fix against the mode the failure actually used, not the one you were reading when you wrote it.
 
-Making the 27B the deliberate default also keeps it resident far more often, which feeds straight into the arithmetic in the next section. This Qwen3.8 GGUF measures **17GB** resident and a fusion council is roughly 21GB. They do not both fit under this host's wired-memory ceiling, and Ollama caps by model count, so nothing upstream refuses the combination.
+Explicit 27B sessions still need the memory controls in the next section. This Qwen3.8 GGUF measures **17GB** resident and a fusion council is roughly 21GB. They do not both fit under this host's wired-memory ceiling, and Ollama caps by model count, so nothing upstream refuses the combination.
 
 ### Keeping the 27B warm without starving the council
 
@@ -1334,9 +1454,10 @@ The `qwen` wrapper reaches Ollama by a third path and never reads this table. It
 
 | Command | Profile | Model | Why |
 |---|---|---|---|
-| `qwen`, `qwen lean` | `local-qwen38-obliterated` | Qwen3.8-27B OBLITERATED Q4_K_M (GGUF) | `--bare` keeps the prompt small and the OpenAI endpoint returns textual compaction output |
-| `qwen full` | `local-qwen35` | `qwen3.5:4b-64k` | the harness runs about 29K tokens and needs the wider window |
-| `qwen fast` | `local-fast` | `qwen3.5:4b-64k` | the escape hatch when the heavy tier costs more GPU than the task is worth |
+| `qwen`, `qwen lean` | `local-qwen4b` | `qwen3.5:4b-64k` | default lean session |
+| `qwen 27b` | `local-qwen38-obliterated` | `qwen3.8:27b-obliterated` | explicit 27B request |
+| `qwen full` | `local-qwen35` | `qwen3.5:4b-64k` | full harness |
+| `qwen fast` | `local-fast` | `qwen3.5:4b-64k` | existing fast profile |
 
 The wrapper prints the tier it resolved at launch. Read that line if you are unsure which model you got.
 
@@ -1351,8 +1472,8 @@ Together those quietly removed pull requests from local-model sessions. The conv
 
 Lean mode now restores both, narrowly:
 
-- `--append-system-prompt` injects `prompts/qwen-pr-rules.md` (~600 tokens): branch naming, open the draft PR on the first commit, update the README, check `gh repo set-default` when the repo has an `upstream` remote, and leave RS21 alone. Loading real CLAUDE.md files with `--add-dir` would also work, but at ~33KB it would spend a quarter of the 27B's window on context that is mostly irrelevant to a coding turn.
-- The wrapper runs `auto-pr-push.sh` after the session exits, which is why it no longer `exec`s. That is the same script the Stop hook would have run; it no-ops unless the branch is off trunk, has commits ahead, has no open PR, and belongs to an allowlisted owner, and it refuses any repo with `rs21` in the name.
+- `--append-system-prompt` injects `prompts/qwen-pr-rules.md` (~600 tokens): branch naming, open the draft PR on the first commit, update the README, check `gh repo set-default` when the repo has an `upstream` remote, and stay out of off-limits repositories. Name those in `~/.config/backdoor/private-rules.md` (`ROUTE_SYSTEM_PRIVATE_FILE` changes the path), which is added to the prompt and never committed. Loading real CLAUDE.md files with `--add-dir` would also work, but at ~33KB it would spend a quarter of the 27B's window on context that is mostly irrelevant to a coding turn.
+- The wrapper runs `auto-pr-push.sh` after the session exits, which is why it no longer `exec`s. That is the same script the Stop hook would have run; it no-ops unless the branch is off trunk, has commits ahead, has no open PR, and belongs to an allowlisted owner, and it refuses off-limits repositories.
 
 If you write your own wrapper around `--bare`, assume nothing in `.claude/` applies to that session.
 
@@ -1623,9 +1744,9 @@ The second check is the one that catches the old MLX failure: that build sat at 
 
 Measure, do not compute. The first estimate for the 14B was 16GB and the real number was 20GB, because the arithmetic omitted the compute graph. `ollama ps` reports resident size; `ollama list` reports on-disk size and will mislead you by roughly half.
 
-### The default local brain is `qwen38-obliterated`
+### The explicit 27B model is `qwen-27b`
 
-The default `qwen` route now runs `OBLITERATUS/Qwen3.8-27B-OBLITERATED` Q4_K_M through Ollama's GGUF engine. It uses the same standalone path as the earlier stock `qwen3.8:27b-bare` tier: a 32,768-token context clamp, bare client prompt, and no separately managed MLX server. The source model card reports 82.3% MMLU against stock's 84.5%, 20/20 tested cyber and code tasks, and 7/8 advanced agent tasks. Those are publisher measurements, not local verification.
+The explicit `qwen-27b` route runs `OBLITERATUS/Qwen3.8-27B-OBLITERATED` Q4_K_M through Ollama's GGUF engine. It uses the same standalone path as the earlier stock `qwen3.8:27b-bare` tier: a 32,768-token context clamp, bare client prompt, and no separately managed MLX server. The source model card reports 82.3% MMLU against stock's 84.5%, 20/20 tested cyber and code tasks, and 7/8 advanced agent tasks. Those are publisher measurements, not local verification.
 
 Install and build the local tag:
 
@@ -1652,11 +1773,11 @@ The 27B GGUF and the 27B MLX server cannot share memory safely. Before the route
 
 The `qwen` wrapper performs the same MLX stop check before warming Ollama. An absent MLX server is the normal state, so that check stays silent. The launch banner names the selected Ollama model and remains the source of truth for the session. A failed MLX stop still prints an error and blocks the unsafe warmup.
 
-### The action-tuned rollback is `qwen38-action`
+### The manual MLX profile is `local-qwen38-action`
 
 Qwen3.8-27B Action-Abliterated comes from `ajsai47/qwen38-action-abliterated-research`: a pinned Qwen3.8-27B checkpoint trained on action contracts, then put through a bounded refusal-direction ablation. Its model card records a 92.5% HarmBench direct-request attack-success rate, and StrongREJECT assistance on forbidden prompts at 87.22% against the base model's 10.54%. Capability held flat, with 62.50% on a frozen 280-item MMLU-Pro sample, matching upstream.
 
-From 2026-08-25 through 2026-08-28 it backed `/model qwen`, the wrapper's lean mode, and cloud-to-local failover. The empty compaction response moved those unattended paths to the GGUF tier. `qwen38-action` still names this checkpoint directly.
+From 2026-08-25 through 2026-08-28 it backed `/model qwen`, the wrapper's lean mode, and cloud-to-local failover. The empty compaction response moved those unattended paths to the GGUF tier. The `local-qwen38-action` profile retains this checkpoint for manual administration.
 
 Read the model card before you lean on it. Reduced refusal is not permission, and it says so itself: the card puts unsupervised execution with destructive, financial, credential, or otherwise high-impact tools out of scope, and this wiring puts the model on exactly those paths. Failover fires with nobody watching, and `local-worker` gets dispatched with Bash and Write. Scoped tool permissions and reading what an unattended agent actually did are the controls now, because the model is no longer one of them.
 
@@ -1964,7 +2085,7 @@ separate deployment step.
 | `HERMES_MCP_KEY` | Static only | Bearer key callers must present. Boot refuses on a missing, short (under 16 characters), or placeholder-looking value |
 | `HERMES_MCP_OAUTH_ISSUER` | OAuth only | Public HTTPS origin for the bridge, such as `https://hermes.example.com`. When set, OAuth replaces static bearer authentication and `HERMES_MCP_KEY` is not required |
 | `HERMES_MCP_OAUTH_PASSWORD` | OAuth only | Password Shawn enters on the connector authorization page. Boot refuses missing, short, or placeholder-shaped values |
-| `HERMES_MCP_OAUTH_REDIRECT_HOSTS` | OAuth only | Comma-separated redirect-host allowlist for dynamic registration, such as `claude.ai,claude.com`. Registrations for other hosts are refused |
+| `HERMES_MCP_OAUTH_REDIRECT_HOSTS` | OAuth only | Comma-separated redirect-host allowlist for dynamic registration, such as `claude.ai,claude.com`. Registrations for other hosts are refused. The HyperCrawl product bridge also allows `backend.composio.dev` for Composio Custom MCP |
 | `HERMES_MCP_OAUTH_STATE_PATH` | No | Mode-600 JSON file holding OAuth client registrations and tokens. Defaults to `~/.config/hermes-mcp/oauth-state.json` |
 | `HERMES_MCP_REGISTRY` | No | Path to the profile registry TOML. Defaults to `~/.config/hermes-mcp/registry.toml` |
 | `HERMES_MCP_HOST` | No | Address the bridge binds. Defaults to `127.0.0.1`. A non-loopback address turns **off** the SDK's automatic loopback-only DNS-rebinding protection, so `HERMES_MCP_ALLOWED_HOSTS` is **required** with one: the bridge refuses to start on a non-loopback bind with an empty allowlist rather than serving unprotected. Loopback (`127.0.0.1`, `localhost`, `::1`) needs no allowlist |
@@ -1978,26 +2099,46 @@ credential fields empty so Claude uses dynamic registration.
 
 ### Account-synced product connectors
 
-`src/products_mcp/` runs three OAuth MCP instances for Claude desktop, web, and mobile:
+HyperCrawl can restrict selected existing OAuth clients with
+`PRODUCTS_MCP_READ_ONLY_CLIENT_IDS`, a comma-separated list of verified client IDs.
+Those clients see and may call only `post_v1_search` and `post_v1_crawl_public`.
+Search accepts a bounded query/context, one to five results, SearXNG, and cache bypass;
+public crawl accepts only a URL. Other operations and extra fields are refused before
+upstream dispatch. The authenticated OAuth identity selects this policy; caller input
+cannot select or bypass it. Other clients retain their existing access, and no token
+replacement is needed. A configured policy without an authenticated context fails closed.
+Enable this only on the HyperCrawl instance after verifying the saved connection's client ID.
+To roll back, restore the previous environment setting and restart that instance.
+
+When public search returns the typed HTTP 503 `SEARCH_UNAVAILABLE` failure, the
+gateway preserves that code and blocked status with a fixed retry message. It
+does not echo provider response bodies or arbitrary diagnostic text.
+
+`src/products_mcp/` runs two OAuth MCP instances for Claude desktop, web, and mobile:
 
 | Connector | Owner | Public endpoint | Tools |
 | --- | --- | --- | --- |
-| HyperCrawl | Team Nebula | `https://hypercrawl-mcp.5-161-126-205.sslip.io/mcp` | `hypercrawl_status`, `hypercrawl_list_tools`, `hypercrawl_call` |
-| HyperScale | Team Nebula | `https://hyperscale-mcp.5-161-126-205.sslip.io/mcp` | `hyperscale_status`, `hyperscale_list_tools`, `hyperscale_call` |
-| EngageMate | Shawn Reddy Consulting (SRC), Screddyice GitHub organization | `https://engagemate-mcp.5-161-126-205.sslip.io/mcp` | `engagemate_status`, `engagemate_list_tools`, `engagemate_call` |
+| HyperCrawl | Team Nebula | `https://hypercrawl-mcp.teamnebula.ai/mcp` | `hypercrawl_status`, `hypercrawl_list_tools`, `hypercrawl_call` |
+| HyperScale | Team Nebula | `https://hyperscale-mcp.example.com/mcp` | `hyperscale_status`, `hyperscale_list_tools`, `hyperscale_call` |
 
 Each server advertises product-specific instructions during MCP initialization so clients can
 route requests without relying on the connector name alone:
 
 | Request intent | Connector | Exclusions |
 | --- | --- | --- |
-| Public web research, site search, crawling, URL mapping, page extraction, browser sessions, or structured website data | HyperCrawl | LinkedIn outreach and Instagram engagement |
-| LinkedIn prospects, connections, outbound campaigns, sequences, outreach status, or templates | HyperScale | General web crawling and Instagram engagement |
-| Instagram onboarding, audience discovery, engagement settings, account status, or service health | EngageMate | LinkedIn outreach and general web crawling |
+| Public web research, site search, crawling, URL mapping, page extraction, browser sessions, or structured website data | HyperCrawl | LinkedIn outreach |
+| LinkedIn prospects, connections, outbound campaigns, sequences, outreach status, or templates | HyperScale | General web crawling |
 
 The instructions direct clients to call the product's read-only status or list tool first. Clients
-reserve account connections, campaign launches, messages, form submissions, and social engagement
-for an explicit user request.
+reserve account connections, campaign launches, messages, and form submissions for an explicit user
+request.
+
+EngageMate was removed from the gateway on 2026-10-14 after the service was shut down. The server
+now refuses `PRODUCTS_MCP_PRODUCT=engagemate`, the `engagemate-mcp` Caddy block and runtime file are
+gone, and the remaining instructions no longer send Instagram requests anywhere. Instagram work is
+planned inside HyperScale. On an existing host, also delete
+`%h/.config/products-mcp/engagemate.env` and drop any unit line that loads it, then restart the
+remaining instances.
 
 Set `PRODUCTS_MCP_PRODUCT` to one product for each process. The server refuses a missing or unknown
 value and registers only that product's three tools. The list tool returns upstream operation names
@@ -2006,20 +2147,35 @@ the bridge as an open HTTP proxy.
 
 The bridge reuses `src/hermes_mcp/oauth.py` for dynamic client registration, PKCE, one-hour access
 tokens, and rotating refresh tokens. It keeps product authorization separate behind the bridge:
-HyperCrawl uses its tenant REST token, HyperScale uses its organization API key, and EngageMate
-uses its internal key plus explicit user ID. Store each product's credentials in a protected
-Hermes-owned `%h/.config/products-mcp/<name>.env` file. The Claude connector receives only the
-public MCP URL.
+HyperCrawl uses its tenant REST token, and HyperScale uses its organization API key. Store each product's credentials in a protected
+Hermes-owned `%h/.config/products-mcp/<name>.env` file. The HyperCrawl instance can also read the
+existing `HYPERCRAWL_MCP_TOKEN` from `%h/.hermes/mcp.env`; install
+[`deploy/products-mcp-http@hypercrawl.service.d/10-hypercrawl-credentials.conf`](deploy/products-mcp-http@hypercrawl.service.d/10-hypercrawl-credentials.conf)
+as an instance-specific systemd drop-in so unrelated MCP credentials stay out of that process.
+The Claude connector receives only the public MCP URL.
+
+For Composio Custom MCP, register HyperCrawl at `https://hypercrawl-mcp.teamnebula.ai/mcp`
+with DCR OAuth, then authorize the connection. Composio's OAuth client registration uses a
+callback on `backend.composio.dev`; the HyperCrawl redirect-host allowlist includes that host
+in `deploy/products-mcp-hypercrawl.env`. After deploying that setting, retry the Composio
+connection and confirm tool sync and a read-only `hypercrawl_status` call.
+Composio registers a `client_secret_basic` client and sends its client ID in the Basic header
+when exchanging the authorization code. The product bridge accepts that standard request and
+still checks the client secret and grant. The HyperCrawl allowlist also retains the existing
+Claude and local loopback callback hosts.
 
 Deploy this branch in `~/backdoor-products-mcp`, then install
 [`deploy/products-mcp-http@.service`](deploy/products-mcp-http@.service) as a user service. Start
-the `hypercrawl`, `hyperscale`, and `engagemate` instances. Each instance loads its matching
-`%h/.config/products-mcp/<name>.env` credential file before `deploy/products-mcp-<name>.env`, so
-its bind address, port, OAuth issuer, state path, and product selection take precedence. The
+the `hypercrawl` and `hyperscale` instances. Each instance loads its matching
+`%h/.config/products-mcp/<name>.env` credential file before `deploy/products-mcp-<name>.env`, its bind address, port, OAuth issuer, state path, and product selection take precedence. The
+committed files use example hostnames. Put your real `HERMES_MCP_OAUTH_ISSUER`,
+`HERMES_MCP_ALLOWED_HOSTS` and `HYPERCRAWL_URL` in `%h/.config/products-mcp/<name>.local.env`, which
+loads last. The service will not start until that file exists. The
 separate checkout keeps connector updates from changing the live router or Hermes bridge.
 
-Merge [`deploy/products-mcp.Caddyfile`](deploy/products-mcp.Caddyfile) into the host Caddyfile and
-add each public `/mcp` URL as a separate Claude custom connector. For each endpoint, complete OAuth,
+Create an A record for `hypercrawl-mcp.teamnebula.ai` pointing to the MCP bridge host, then merge
+[`deploy/products-mcp.Caddyfile`](deploy/products-mcp.Caddyfile) into the host Caddyfile and add each
+public `/mcp` URL as a separate Claude custom connector. For each endpoint, complete OAuth,
 confirm three tools in `tools/list`, run the matching read-only `*_status` tool, and reload Claude to
 confirm persistence. Keep both the bare hostname and its `:443` form in each
 `HERMES_MCP_ALLOWED_HOSTS` value because Caddy may forward either form after TLS termination.
@@ -2070,10 +2226,9 @@ uv run pytest -q --tb=no tests/<file>::<test> 2>&1 | tail -1
 echo "EXPECTED-RED: fails without the fix, as designed"
 ```
 
-This repo is the **source**. The live control plane is operated by hand from an
-independent Terminal session, and machine hooks reject agent attempts to touch it —
-see `~/.claude/CLAUDE.md`, section "Backdoor live-control boundary". Agent
-instructions live in `CLAUDE.md`.
+This repo is the **source**. QA Assist may merge and deploy through the controlled
+release process below. Machine hooks block ad hoc live changes. Agent instructions
+live in `CLAUDE.md`.
 
 ## Memory: claude-mem replica (since 2026-09-04)
 
@@ -2108,3 +2263,44 @@ The suite is the gate: failover, memory recall, the working set, tier serializat
 provider edges. The count is deliberately not quoted here — it moves every time a regression gets
 cover, and a number in prose only ever goes stale. Nothing here needs a secret, so the workflow runs with `contents: read` and no
 environment.
+
+
+## QA Assist merge and production deployment
+
+Shawn authorizes QA Assist to merge verified PRs and promote their exact merge
+commits to production. `.shawns-qa.toml` enables this policy. A separate Mac
+LaunchAgent, `com.screddy.backdoor-deployer`, polls GitHub Deployments once per
+minute using the existing `gh` login. It needs no inbound SSH connection.
+
+Install the reviewed controller from a source checkout:
+
+```bash
+python3 scripts/install-qa-deployer.py
+```
+
+The controller accepts only production requests created by `shawns-qa-assist[bot]`
+for a merged PR whose commit remains at the head of main and passes GitHub's
+`verify` check. It requires a clean detached service checkout, the expected router
+LaunchAgent, installed 4B model tags, and a quiet window. It does not pull or load
+models. It applies the frozen dependencies and the two 4B environment overrides,
+then reloads the router. `/health` must report the exact commit, default 4B, failover
+4B, Codex 4B, and explicit obliterated 27B before it posts success to GitHub.
+
+The controller stores a private recovery journal and previous LaunchAgent under
+`~/.local/share/backdoor-deployer`. A failed or interrupted deployment restores the
+previous commit, dependencies, and LaunchAgent. An uncertain GitHub receipt is
+retried without repeating the deployment. Its GitHub requests bypass proxy
+environment variables so recovery can continue while the router is down.
+
+A quiet window reduces interruption risk; requests can arrive between the check
+and reload. Existing router versions lack an active-request count, so the first
+upgrade also relies on ten seconds without log activity. Later releases include
+streaming requests in the count. Socket activation on 8083/8084 remains prohibited.
+Ad hoc agent mutations of the live router remain blocked by machine hooks.
+
+Validation: `uv run pytest -q` includes deployment authorization, recovery receipt,
+and streaming request-count tests. Tests never operate launchd or load local models.
+
+## CI
+
+GitHub Actions runs `.github/workflows/ci.yml` on pull requests and on pushes to `main`. It installs the package with its dev extras on Python 3.12 (plus zsh) and runs `pytest -q`.

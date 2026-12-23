@@ -1344,7 +1344,9 @@ async def create_message(
                     # the operator rules ride along because the strip above just
                     # deleted the only copy the session had.
                     system=route_system(
-                        load_route_system_extra(settings.route_system_file)
+                        load_route_system_extra(
+                            settings.route_system_file, settings.route_system_private_file
+                        )
                     ),
                     tool_result_chars=settings.failover_tool_result_chars,
                 )
@@ -1452,7 +1454,9 @@ async def create_message(
                 req,
                 keep=parse_keep(settings.failover_keep_tools),
                 system=route_system(
-                    load_route_system_extra(settings.route_system_file)
+                    load_route_system_extra(
+                        settings.route_system_file, settings.route_system_private_file
+                    )
                 ),
                 tool_result_chars=settings.failover_tool_result_chars,
             )
@@ -1841,8 +1845,17 @@ async def count_tokens(request: Request, settings: Settings = Depends(get_settin
 
 
 @router.get("/health")
-async def health():
-    return {"status": "ok"}
+async def health(request: Request, settings: Settings = Depends(get_settings)):
+    from .release_health import REVISION
+    from .config import load_profile_settings, resolve_model_route
+    return {
+        "status": "ok", "revision": REVISION,
+        "active_requests": getattr(request.app.state, "active_requests", 0),
+        "default_qwen_model": load_profile_settings(resolve_model_route("qwen")).provider_model,
+        "explicit_27b_model": load_profile_settings(resolve_model_route("Qwen 27b")).provider_model,
+        "failover_model": load_profile_settings(settings.failover_profile).provider_model,
+        "codex_local_model": settings.codex_local_model,
+    }
 
 
 # Catch-all LAST: in hybrid mode any endpoint we don't handle locally
@@ -1852,6 +1865,11 @@ async def health():
 async def passthrough_any(path: str, request: Request, settings: Settings = Depends(get_settings)):
     if settings.router_mode != "hybrid":
         raise HTTPException(status_code=404, detail="Not found")
+    # /backend-api is ChatGPT's namespace. codex_routes serves the few paths Codex
+    # needs; anything else there carries a ChatGPT login that must not be relayed
+    # to Anthropic. This also catches a known path called with the wrong method.
+    if path.lstrip("/").split("/", 1)[0].lower() == "backend-api":
+        raise HTTPException(status_code=404, detail="Unsupported ChatGPT route")
     relayed = await _guarded_passthrough(
         request, await _read_bounded_body(request, settings), settings
     )

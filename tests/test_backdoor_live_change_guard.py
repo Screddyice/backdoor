@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import os
+import pwd
 import subprocess
 import sys
 from pathlib import Path
@@ -12,8 +14,9 @@ import pytest
 from scripts.backdoor_live_change_guard import evaluate
 
 
-LIVE_PLIST = "/Users/screddy/Library/LaunchAgents/com.screddy.backdoor-router.plist"
-LIVE_CHECKOUT = "/Users/screddy/projects/SRC/backdoor-service"
+HOME = pwd.getpwuid(os.getuid()).pw_dir
+LIVE_PLIST = f"{HOME}/Library/LaunchAgents/com.screddy.backdoor-router.plist"
+LIVE_CHECKOUT = f"{HOME}/projects/SRC/backdoor-service"
 
 
 @pytest.mark.parametrize(
@@ -40,7 +43,7 @@ def test_blocks_live_router_mutations_from_shell(command: str) -> None:
     )
 
     assert reason is not None
-    assert "user-operated" in reason
+    assert "reviewed QA controller" in reason
 
 
 @pytest.mark.parametrize(
@@ -114,7 +117,7 @@ def test_allows_source_repository_edits() -> None:
     payload = {
         "tool_name": "Edit",
         "tool_input": {
-            "file_path": "/Users/screddy/projects/SRC/backdoor/src/proxy/serve.py",
+            "file_path": f"{HOME}/projects/SRC/backdoor/src/proxy/serve.py",
             "old_string": "old",
             "new_string": "new",
         },

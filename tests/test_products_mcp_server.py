@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import base64
+
 import pytest
+from starlette.testclient import TestClient
 
 import src.products_mcp.server as products_server
 from src.hermes_mcp.http_server import TransportSecuritySettings
@@ -20,11 +23,6 @@ EXPECTED_TOOLS = {
         "hyperscale_call",
         "hyperscale_status",
     },
-    "engagemate": {
-        "engagemate_list_tools",
-        "engagemate_call",
-        "engagemate_status",
-    },
 }
 
 
@@ -41,12 +39,6 @@ EXPECTED_ROUTING = {
         "exclude": "web crawling",
         "owner": "Team Nebula",
     },
-    "engagemate": {
-        "title": "EngageMate",
-        "purpose": "Instagram",
-        "exclude": "LinkedIn outreach",
-        "owner": "Shawn Reddy Consulting",
-    },
 }
 
 
@@ -59,7 +51,7 @@ class FakeGateway:
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("product", ["hypercrawl", "hyperscale", "engagemate"])
+@pytest.mark.parametrize("product", ["hypercrawl", "hyperscale"])
 async def test_server_registers_only_selected_product_tools(
     monkeypatch, product
 ) -> None:
@@ -74,7 +66,7 @@ async def test_server_registers_only_selected_product_tools(
     assert {tool.name for tool in tools} == EXPECTED_TOOLS[product]
 
 
-@pytest.mark.parametrize("product", ["hypercrawl", "hyperscale", "engagemate"])
+@pytest.mark.parametrize("product", ["hypercrawl", "hyperscale"])
 def test_server_advertises_product_specific_routing_instructions(
     monkeypatch, tmp_path, product
 ) -> None:
@@ -109,6 +101,52 @@ def test_server_rejects_unknown_product(monkeypatch) -> None:
         build_server(gateway=FakeGateway())
 
 
+def test_composio_basic_token_request_without_form_client_id(monkeypatch, tmp_path) -> None:
+    monkeypatch.setenv("HERMES_MCP_OAUTH_ISSUER", "https://products.example")
+    monkeypatch.setenv("HERMES_MCP_OAUTH_PASSWORD", "correct-horse-battery-staple")
+    monkeypatch.setenv("HERMES_MCP_OAUTH_REDIRECT_HOSTS", "backend.composio.dev")
+    monkeypatch.setenv("HERMES_MCP_OAUTH_STATE_PATH", str(tmp_path / "state.json"))
+    server = build_server(product="hypercrawl", gateway=FakeGateway())
+    app = server.streamable_http_app(stateless_http=True, json_response=True)
+
+    with TestClient(app, base_url="https://products.example") as client:
+        registration = client.post(
+            "/register",
+            json={
+                "client_name": "Composio",
+                "redirect_uris": ["https://backend.composio.dev/api/v1/auth-apps/add"],
+                "token_endpoint_auth_method": "client_secret_basic",
+                "grant_types": ["authorization_code", "refresh_token"],
+                "response_types": ["code"],
+            },
+        )
+        assert registration.status_code == 201
+        credentials = registration.json()
+        form = {
+            "grant_type": "authorization_code",
+            "code": "nonexistent-code",
+            "code_verifier": "nonexistent-verifier",
+            "redirect_uri": "https://backend.composio.dev/api/v1/auth-apps/add",
+        }
+        basic = base64.b64encode(
+            f"{credentials['client_id']}:{credentials['client_secret']}".encode()
+        ).decode()
+        authenticated = client.post(
+            "/token", data=form, headers={"Authorization": f"Basic {basic}"}
+        )
+        assert authenticated.status_code == 400
+        assert authenticated.json()["error"] == "invalid_grant"
+
+        wrong_secret = base64.b64encode(
+            f"{credentials['client_id']}:wrong-secret".encode()
+        ).decode()
+        rejected = client.post(
+            "/token", data=form, headers={"Authorization": f"Basic {wrong_secret}"}
+        )
+        assert rejected.status_code == 401
+        assert rejected.json()["error"] == "invalid_client"
+
+
 @pytest.mark.asyncio
 async def test_status_and_call_tools_return_product_scoped_results(monkeypatch, tmp_path) -> None:
     monkeypatch.setenv("HERMES_MCP_OAUTH_ISSUER", "https://products.example")
@@ -141,7 +179,7 @@ def test_main_passes_configured_bind_to_explicit_http_runner(monkeypatch) -> Non
     monkeypatch.setenv("PRODUCTS_MCP_PRODUCT", "hypercrawl")
     monkeypatch.setenv(
         "HERMES_MCP_ALLOWED_HOSTS",
-        "screddy-products.5-161-126-205.sslip.io:443",
+        "products.example.com:443",
     )
     captured = {}
 
@@ -159,3 +197,27 @@ def test_main_passes_configured_bind_to_explicit_http_runner(monkeypatch) -> Non
     assert captured["host"] == "127.0.0.1"
     assert captured["port"] == 8010
     assert isinstance(captured["transport_security"], TransportSecuritySettings)
+
+
+def test_server_rejects_the_retired_engagemate_product(monkeypatch, tmp_path) -> None:
+    monkeypatch.setenv("HERMES_MCP_OAUTH_ISSUER", "https://products.example")
+    monkeypatch.setenv("HERMES_MCP_OAUTH_PASSWORD", "correct-horse-battery-staple")
+    monkeypatch.setenv("HERMES_MCP_OAUTH_REDIRECT_HOSTS", "claude.ai,claude.com")
+    monkeypatch.setenv("HERMES_MCP_OAUTH_STATE_PATH", str(tmp_path / "state.json"))
+
+    with pytest.raises(ValueError, match="unknown product: engagemate"):
+        build_server(product="engagemate", gateway=FakeGateway())
+
+
+@pytest.mark.parametrize("product", ["hypercrawl", "hyperscale"])
+def test_remaining_products_no_longer_route_to_engagemate(
+    monkeypatch, tmp_path, product
+) -> None:
+    monkeypatch.setenv("HERMES_MCP_OAUTH_ISSUER", "https://products.example")
+    monkeypatch.setenv("HERMES_MCP_OAUTH_PASSWORD", "correct-horse-battery-staple")
+    monkeypatch.setenv("HERMES_MCP_OAUTH_REDIRECT_HOSTS", "claude.ai,claude.com")
+    monkeypatch.setenv("HERMES_MCP_OAUTH_STATE_PATH", str(tmp_path / "state.json"))
+
+    server = build_server(product=product, gateway=FakeGateway())
+
+    assert "EngageMate" not in server.instructions
