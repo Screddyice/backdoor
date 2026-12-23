@@ -20,7 +20,9 @@ dependencies = [
     # 2.0 is the floor, not a preference: src/hermes_mcp/http_server.py imports
     # mcp.server.mcpserver.MCPServer, which 2.0 introduced when it renamed
     # FastMCP. Any resolve below it is a ModuleNotFoundError at import.
-    "mcp>=2.0",
+    # 2.4 answers a missing token and a wrong token with different headers, which
+    # test_missing_header_and_wrong_token_responses_are_indistinguishable forbids.
+    "mcp>=2.0,<2.4",
 ]
 
 [dependency-groups]
