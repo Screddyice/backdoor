@@ -31,8 +31,8 @@ CODEX_SESSIONS_DIR = os.path.join(HOME, ".codex", "sessions")
 REPORT_DIR    = os.environ.get("SAVINGS_REPORT_DIR",
                                os.path.join(HOME, "projects", "docs", "reports", "claude-savings"))
 ENV_FILE      = os.path.join(HOME, "projects", ".env")
-EMAIL_FROM    = os.environ.get("SAVINGS_EMAIL_FROM_ACCOUNT", "gmail_gegger-tyken")  # admin@teamnebula.ai
-EMAIL_TO      = os.environ.get("SAVINGS_EMAIL_TO", "shawn@teamnebula.ai")
+EMAIL_FROM    = os.environ.get("SAVINGS_EMAIL_FROM_ACCOUNT", "")  # connected Gmail account id
+EMAIL_TO      = os.environ.get("SAVINGS_EMAIL_TO", "")
 
 # --- assumptions, all overridable by env ------------------------------------
 DAYS               = 7
@@ -562,6 +562,9 @@ def _transient_send(result):
 
 
 def send_weekly_email(savings, week_of, today, dry):
+    if not (EMAIL_FROM and EMAIL_TO):
+        print("email skipped: set SAVINGS_EMAIL_FROM_ACCOUNT and SAVINGS_EMAIL_TO", file=sys.stderr)
+        return False
     key = None
     try:
         with open(ENV_FILE) as fh:

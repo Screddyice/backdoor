@@ -18,6 +18,19 @@ def _write_jsonl(path: Path, records: list[dict]) -> None:
     path.write_text("".join(json.dumps(record) + "\n" for record in records))
 
 
+@pytest.fixture(autouse=True)
+def _email_accounts(monkeypatch):
+    monkeypatch.setattr(REPORT, "EMAIL_FROM", "sender-account")
+    monkeypatch.setattr(REPORT, "EMAIL_TO", "reports@example.com")
+
+
+def test_send_is_skipped_until_the_accounts_are_set(monkeypatch, capsys):
+    monkeypatch.setattr(REPORT, "EMAIL_TO", "")
+    monkeypatch.setattr(REPORT.subprocess, "run", lambda *a, **k: pytest.fail("sent an email"))
+    assert REPORT.send_weekly_email({"usd_saved": 1.0}, "2026-09-04", "2026-09-11", dry=False) is False
+    assert "SAVINGS_EMAIL_TO" in capsys.readouterr().err
+
+
 def test_scan_codex_counts_each_usage_snapshot_once_and_keeps_models_separate(tmp_path):
     total_one = {
         "input_tokens": 120,

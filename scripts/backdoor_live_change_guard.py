@@ -10,13 +10,16 @@ agent mutations and remains enabled for both workflows.
 from __future__ import annotations
 
 import json
+import os
+import pwd
 import re
 import sys
 from pathlib import Path
 from typing import Any, Iterable
 
 
-CANONICAL_HOME = Path("/Users/screddy")
+# The account's own home, so changing $HOME does not lift the protection.
+CANONICAL_HOME = Path(pwd.getpwuid(os.getuid()).pw_dir)
 LIVE_PLISTS = tuple(
     dict.fromkeys(
         [
