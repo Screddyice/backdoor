@@ -145,6 +145,7 @@ fi
 # 2. Verify the model for this profile is actually pulled (offline-ready).
 #    Query the API with a small retry — `ollama list` can race a fresh daemon.
 MODEL="$(grep -E '^PROVIDER_MODEL=' "$QWEN_SOURCE/profiles/$PROFILE.env" | cut -d= -f2-)"
+MODEL="${MODEL/#'${HOME}'/$HOME}"
 if [ "$PROFILE" = "local-qwen38-action" ]; then
   # The MLX tier has no Ollama tag to find — PROVIDER_MODEL is a label the
   # mlx_vlm server answers to, and /api/tags will never list it. Checking for it
@@ -262,6 +263,11 @@ else
   ONLINE_RULES="$QWEN_SOURCE/prompts/qwen-online-tools.md"
   LEAN_RULES=""
   [ -f "$PR_RULES" ] && LEAN_RULES="$(cat "$PR_RULES")"
+  # Rules that must not be published, such as the names of off-limits repositories.
+  PRIVATE_RULES="${ROUTE_SYSTEM_PRIVATE_FILE:-$HOME/.config/backdoor/private-rules.md}"
+  if [ -f "$PRIVATE_RULES" ]; then
+    LEAN_RULES="${LEAN_RULES}${LEAN_RULES:+$'\n\n'}$(cat "$PRIVATE_RULES")"
+  fi
   if [ -f "$ONLINE_RULES" ]; then
     LEAN_RULES="${LEAN_RULES}${LEAN_RULES:+$'\n\n'}$(cat "$ONLINE_RULES")"
   fi
@@ -371,8 +377,8 @@ claude_status=$?
 # Runs the same auto-pr-push.sh the harness would have run, in the directory the
 # session worked in (this wrapper never cd's). It is safe to call unconditionally:
 # it no-ops unless the repo's origin owner is on the allowlist, the branch is off
-# trunk, has commits ahead, and has no open PR — and hook-common.sh refuses any
-# repo with `rs21` in its name outright. It backgrounds and disowns its own work,
+# trunk, has commits ahead, and has no open PR — and hook-common.sh refuses
+# off-limits repositories outright. It backgrounds and disowns its own work,
 # so it does not delay the prompt coming back.
 #
 # stdin is /dev/null on purpose: the script reads a hook JSON payload from stdin

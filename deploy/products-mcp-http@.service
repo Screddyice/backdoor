@@ -1,7 +1,9 @@
 # Account-synced product MCP bridge. Install as the hermes user service.
 #
 # Each instance gets credentials from %h/.config/products-mcp/<name>.env and
-# public connector settings from products-mcp-<name>.env.
+# public connector settings from products-mcp-<name>.env. Your real hostnames go in
+# %h/.config/products-mcp/<name>.local.env, which loads last. The service will not
+# start without that file, so it can never run on the example hostnames.
 [Unit]
 Description=%i MCP bridge for Claude mobile and web
 After=network-online.target
@@ -13,6 +15,7 @@ EnvironmentFile=%h/.config/hermes-mcp/http.env
 EnvironmentFile=%h/.hermes/.env
 EnvironmentFile=%h/.config/products-mcp/%i.env
 EnvironmentFile=%h/backdoor-products-mcp/deploy/products-mcp-%i.env
+EnvironmentFile=%h/.config/products-mcp/%i.local.env
 WorkingDirectory=%h/backdoor-products-mcp
 ExecStart=%h/backdoor-products-mcp/.venv/bin/python -m src.products_mcp.server
 Restart=always

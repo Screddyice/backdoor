@@ -1330,7 +1330,9 @@ async def create_message(
                     # the operator rules ride along because the strip above just
                     # deleted the only copy the session had.
                     system=route_system(
-                        load_route_system_extra(settings.route_system_file)
+                        load_route_system_extra(
+                            settings.route_system_file, settings.route_system_private_file
+                        )
                     ),
                     tool_result_chars=settings.failover_tool_result_chars,
                 )
@@ -1438,7 +1440,9 @@ async def create_message(
                 req,
                 keep=parse_keep(settings.failover_keep_tools),
                 system=route_system(
-                    load_route_system_extra(settings.route_system_file)
+                    load_route_system_extra(
+                        settings.route_system_file, settings.route_system_private_file
+                    )
                 ),
                 tool_result_chars=settings.failover_tool_result_chars,
             )

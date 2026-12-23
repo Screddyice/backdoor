@@ -198,8 +198,9 @@ reject inconsistent snapshots.
 The collector identity-checks the billing Gmail account and reads OpenAI plan
 confirmation emails. A pending downgrade remains pending; after its scheduled
 date, delivery requires fresh confirmation rather than assuming it took effect.
-`SAVINGS_BILLING_ACCOUNT` and `SAVINGS_BILLING_EMAIL` override the sender account
-and `admin@teamnebula.ai` identity defaults. No nominal plan name is treated as
+Private accounts and hosts have no defaults. Set `SAVINGS_EMAIL_FROM_ACCOUNT`, `SAVINGS_EMAIL_TO`,
+`SAVINGS_BILLING_EMAIL`, `SAVINGS_REMOTE_SSH` and `SAVINGS_JEV_REMOTE_SSH`; the scripts name any that is
+missing and stop. `SAVINGS_BILLING_ACCOUNT` defaults to the sender account. No nominal plan name is treated as
 an invoice, and unrelated plan changes add no model-routing savings.
 
 The usage diagnostics compare local Codex, local Claude,
@@ -208,7 +209,7 @@ Codex-only token-volume baseline. It subtracts native provider spend, preserves
 negative savings, and excludes subscription frontier value from savings because
 Codex subscription calls occur in both workflows. JEV receipts combine the
 desktop `~/.config/jev/usage.jsonl` (`SAVINGS_JEV_USAGE` overrides it) and that
-same path on `neb-ops-gcp` (`SAVINGS_JEV_REMOTE_SSH` overrides the SSH alias).
+same path on the host named by `SAVINGS_JEV_REMOTE_SSH`.
 The collector never reads either service's OpenRouter credential.
 Native JEV receipts use UTC timestamps ending in `Z`. The collector normalizes
 that suffix before parsing so the Mac LaunchAgent's Python 3.9 can read the
@@ -243,7 +244,7 @@ in a flat-rate bill. It rejects legacy or mismatched-window snapshots and uses
 explicit Pacific-week boundaries through daylight-saving changes.
 
 The older Sunday Mac Hermes cron and LaunchAgent must stay disabled. Install
-`deploy/com.screddy.weekly-savings-collector.plist` as a Mac LaunchAgent and
+`deploy/com.screddy.weekly-savings-collector.plist` as a Mac LaunchAgent (replace `/Users/you` first) and
 the scripts on the Mac and Screddy Hermes host. Register the remote
 `scripts/hermes-weekly-savings.sh` with Hermes cron at `7 * * * *` in no-agent
 mode. The remote host uses its existing Gmail connection through the local
@@ -1459,8 +1460,8 @@ Together those quietly removed pull requests from local-model sessions. The conv
 
 Lean mode now restores both, narrowly:
 
-- `--append-system-prompt` injects `prompts/qwen-pr-rules.md` (~600 tokens): branch naming, open the draft PR on the first commit, update the README, check `gh repo set-default` when the repo has an `upstream` remote, and leave RS21 alone. Loading real CLAUDE.md files with `--add-dir` would also work, but at ~33KB it would spend a quarter of the 27B's window on context that is mostly irrelevant to a coding turn.
-- The wrapper runs `auto-pr-push.sh` after the session exits, which is why it no longer `exec`s. That is the same script the Stop hook would have run; it no-ops unless the branch is off trunk, has commits ahead, has no open PR, and belongs to an allowlisted owner, and it refuses any repo with `rs21` in the name.
+- `--append-system-prompt` injects `prompts/qwen-pr-rules.md` (~600 tokens): branch naming, open the draft PR on the first commit, update the README, check `gh repo set-default` when the repo has an `upstream` remote, and stay out of off-limits repositories. Name those in `~/.config/backdoor/private-rules.md` (`ROUTE_SYSTEM_PRIVATE_FILE` changes the path), which is added to the prompt and never committed. Loading real CLAUDE.md files with `--add-dir` would also work, but at ~33KB it would spend a quarter of the 27B's window on context that is mostly irrelevant to a coding turn.
+- The wrapper runs `auto-pr-push.sh` after the session exits, which is why it no longer `exec`s. That is the same script the Stop hook would have run; it no-ops unless the branch is off trunk, has commits ahead, has no open PR, and belongs to an allowlisted owner, and it refuses off-limits repositories.
 
 If you write your own wrapper around `--bare`, assume nothing in `.claude/` applies to that session.
 
@@ -2106,7 +2107,7 @@ does not echo provider response bodies or arbitrary diagnostic text.
 | Connector | Owner | Public endpoint | Tools |
 | --- | --- | --- | --- |
 | HyperCrawl | Team Nebula | `https://hypercrawl-mcp.teamnebula.ai/mcp` | `hypercrawl_status`, `hypercrawl_list_tools`, `hypercrawl_call` |
-| HyperScale | Team Nebula | `https://hyperscale-mcp.5-161-126-205.sslip.io/mcp` | `hyperscale_status`, `hyperscale_list_tools`, `hyperscale_call` |
+| HyperScale | Team Nebula | `https://hyperscale-mcp.example.com/mcp` | `hyperscale_status`, `hyperscale_list_tools`, `hyperscale_call` |
 
 Each server advertises product-specific instructions during MCP initialization so clients can
 route requests without relying on the connector name alone:
@@ -2154,8 +2155,10 @@ Claude and local loopback callback hosts.
 Deploy this branch in `~/backdoor-products-mcp`, then install
 [`deploy/products-mcp-http@.service`](deploy/products-mcp-http@.service) as a user service. Start
 the `hypercrawl` and `hyperscale` instances. Each instance loads its matching
-`%h/.config/products-mcp/<name>.env` credential file before `deploy/products-mcp-<name>.env`, so
-its bind address, port, OAuth issuer, state path, and product selection take precedence. The
+`%h/.config/products-mcp/<name>.env` credential file before `deploy/products-mcp-<name>.env`, its bind address, port, OAuth issuer, state path, and product selection take precedence. The
+committed files use example hostnames. Put your real `HERMES_MCP_OAUTH_ISSUER`,
+`HERMES_MCP_ALLOWED_HOSTS` and `HYPERCRAWL_URL` in `%h/.config/products-mcp/<name>.local.env`, which
+loads last. The service will not start until that file exists. The
 separate checkout keeps connector updates from changing the live router or Hermes bridge.
 
 Create an A record for `hypercrawl-mcp.teamnebula.ai` pointing to the MCP bridge host, then merge

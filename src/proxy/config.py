@@ -249,6 +249,10 @@ class Settings(BaseSettings):
     # against the repo cwd, the same way `profiles/` does. Empty disables.
     route_system_file: str = "prompts/qwen-pr-rules.md"
 
+    # Rules that must not be published, such as the names of repositories that
+    # get no automation. Appended after `route_system_file` when the file exists.
+    route_system_private_file: str = "~/.config/backdoor/private-rules.md"
+
     # Largest post-strip session this tier will accept on an explicit
     # `/model <name>` route. 0 disables the check.
     #
@@ -428,7 +432,7 @@ def pick_failover_profile(est_input_tokens: int) -> str:
 
 
 @lru_cache(maxsize=4)
-def load_route_system_extra(path: str) -> str | None:
+def load_route_system_extra(*paths: str) -> str | None:
     """Operator instructions appended to ROUTE_SYSTEM, or None.
 
     A missing or unreadable file is deliberately not fatal — the route still
@@ -436,13 +440,14 @@ def load_route_system_extra(path: str) -> str | None:
     documentation file would be a worse outcome than losing the rules. Cached
     because this is consulted per request.
     """
-    if not path:
-        return None
-    try:
-        with open(path, encoding="utf-8") as fh:
-            return fh.read().strip() or None
-    except OSError:
-        return None
+    parts = []
+    for path in filter(None, paths):
+        try:
+            with open(os.path.expanduser(path), encoding="utf-8") as fh:
+                parts.append(fh.read().strip())
+        except OSError:
+            continue
+    return "\n\n".join(filter(None, parts)) or None
 
 
 @lru_cache(maxsize=8)

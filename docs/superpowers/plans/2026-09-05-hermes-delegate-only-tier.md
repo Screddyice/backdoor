@@ -8,7 +8,7 @@
 
 **Tech Stack:** Python 3.11+, MCPServer 2.x, pytest, TOML registry.
 
-**Spec:** `docs/superpowers/specs/2026-09-05-slack-personal-agent-delegation-design.md` in the companion `teamnebula-ai/nebos-v2` repository.
+**Spec:** kept in a companion private repository.
 
 ## Global Constraints
 
@@ -47,7 +47,7 @@ def test_delegate_only_loads_as_reachable(tmp_path):
 
 - [ ] **Step 2: Run the registry tests and verify they fail**
 
-Run: `/Users/screddy/projects/SRC/backdoor/.venv/bin/python -m pytest tests/test_hermes_mcp_registry.py -q`
+Run: `.venv/bin/python -m pytest tests/test_hermes_mcp_registry.py -q`
 
 Expected: FAIL because `delegate_only` is not a recognized tier.
 
@@ -65,7 +65,7 @@ if tier in {"full", "control_only", "delegate_only"}:
 
 - [ ] **Step 4: Run the registry tests**
 
-Run: `/Users/screddy/projects/SRC/backdoor/.venv/bin/python -m pytest tests/test_hermes_mcp_registry.py -q`
+Run: `.venv/bin/python -m pytest tests/test_hermes_mcp_registry.py -q`
 
 Expected: PASS.
 
@@ -105,7 +105,7 @@ def test_delegate_only_refuses_profile_inventory_and_control(tool):
 
 - [ ] **Step 2: Run the tier tests and verify they fail**
 
-Run: `/Users/screddy/projects/SRC/backdoor/.venv/bin/python -m pytest tests/test_hermes_mcp_tiers.py -q`
+Run: `.venv/bin/python -m pytest tests/test_hermes_mcp_tiers.py -q`
 
 Expected: FAIL because the current unknown-tier branch refuses all four chat tools and does not name the new state.
 
@@ -131,7 +131,7 @@ Add an integration assertion that invokes each `NON_CHAT_TOOLS - {"hermes_list"}
 
 - [ ] **Step 5: Run tier and server-auth tests**
 
-Run: `/Users/screddy/projects/SRC/backdoor/.venv/bin/python -m pytest tests/test_hermes_mcp_tiers.py tests/test_hermes_mcp_server_auth.py -q`
+Run: `.venv/bin/python -m pytest tests/test_hermes_mcp_tiers.py tests/test_hermes_mcp_server_auth.py -q`
 
 Expected: PASS, including wrong-bearer 401 tests.
 
@@ -171,7 +171,7 @@ Explain that the existing OAuth bridge remains broad and unchanged. The Nebby pa
 
 - [ ] **Step 3: Run the complete verification matrix**
 
-Run: `/Users/screddy/projects/SRC/backdoor/.venv/bin/python -m pytest -q`
+Run: `.venv/bin/python -m pytest -q`
 
 Run: `git diff --check origin/main...HEAD`
 

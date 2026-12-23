@@ -227,6 +227,21 @@ async def test_operator_rules_survive_the_strip(routed_app, tmp_path):
     assert "EVERY BRANCH GETS A PR." in json.dumps(recorder.payload)
 
 
+async def test_private_rules_follow_the_shared_rules(routed_app, tmp_path):
+    """Rules kept out of the repo must reach the model alongside the shared ones."""
+    app, recorder, monkeypatch = routed_app
+    shared, private = tmp_path / "rules.md", tmp_path / "private.md"
+    shared.write_text("EVERY BRANCH GETS A PR.\n", encoding="utf-8")
+    private.write_text("ACME REPOS ARE OFF LIMITS.\n", encoding="utf-8")
+    _pin(monkeypatch, route_bare=True, route_system_file=str(shared),
+         route_system_private_file=str(private))
+
+    await _post(app, _harness_request())
+
+    sent = json.dumps(recorder.payload)
+    assert sent.index("EVERY BRANCH GETS A PR.") < sent.index("ACME REPOS ARE OFF LIMITS.")
+
+
 async def test_missing_rules_file_still_routes(routed_app, tmp_path):
     """A documentation file must never be able to fail a request."""
     app, recorder, monkeypatch = routed_app

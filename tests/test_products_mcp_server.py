@@ -179,7 +179,7 @@ def test_main_passes_configured_bind_to_explicit_http_runner(monkeypatch) -> Non
     monkeypatch.setenv("PRODUCTS_MCP_PRODUCT", "hypercrawl")
     monkeypatch.setenv(
         "HERMES_MCP_ALLOWED_HOSTS",
-        "screddy-products.5-161-126-205.sslip.io:443",
+        "products.example.com:443",
     )
     captured = {}
 

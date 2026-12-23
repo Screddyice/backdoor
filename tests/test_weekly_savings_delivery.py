@@ -278,9 +278,25 @@ def test_billing_mailbox_mismatch_stops_before_reading_messages(monkeypatch):
         return DELIVERY.subprocess.CompletedProcess(command, 0, json.dumps({
             "successful": True, "data": {"emailAddress": "other@example.com"}}))
     monkeypatch.setattr(DELIVERY.subprocess, "run", execute)
+    monkeypatch.setenv("SAVINGS_BILLING_ACCOUNT", "billing-account")
+    monkeypatch.setenv("SAVINGS_BILLING_EMAIL", "billing@example.com")
     with pytest.raises(DELIVERY.DataUnavailable, match="identity did not match"):
         DELIVERY.billing_state(datetime(2026, 10, 2, tzinfo=PT))
     assert len(calls) == 1
+
+
+def test_missing_private_settings_are_named_before_anything_runs(monkeypatch):
+    monkeypatch.setattr(DELIVERY.subprocess, "run", lambda *args, **kwargs: pytest.fail("ran a command"))
+    for name in ("SAVINGS_BILLING_ACCOUNT", "SAVINGS_BILLING_EMAIL"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setattr(DELIVERY.report, "EMAIL_FROM", "")
+    monkeypatch.setattr(DELIVERY, "JEV_REMOTE_SSH", "")
+    with pytest.raises(DELIVERY.DataUnavailable, match="SAVINGS_BILLING_ACCOUNT"):
+        DELIVERY.billing_state(datetime(2026, 10, 2, tzinfo=PT))
+    with pytest.raises(DELIVERY.DataUnavailable, match="SAVINGS_JEV_REMOTE_SSH"):
+        DELIVERY.jev_usage(when(20), when(27))
+    with pytest.raises(DELIVERY.DataUnavailable, match="SAVINGS_EMAIL_FROM_ACCOUNT"):
+        DELIVERY.send({})
 
 
 def test_collector_environment_can_find_the_installed_billing_cli():
@@ -293,6 +309,8 @@ def test_collector_environment_can_find_the_installed_billing_cli():
 
 
 def test_send_subject_uses_estimated_subscription_value_and_tokens(monkeypatch):
+    monkeypatch.setattr(DELIVERY.report, "EMAIL_FROM", "sender-account")
+    monkeypatch.setattr(DELIVERY.report, "EMAIL_TO", "reports@example.com")
     captured = []
     data = {"cycle_id": "2026-09-27", "actual_metered_usd": 0.04,
             "net_savings_usd": -0.04, "api_equivalent_difference_usd": 400,
@@ -314,6 +332,7 @@ def test_jev_read_failure_defers_instead_of_inventing_zero_spend(tmp_path, monke
     local = tmp_path / "jev.jsonl"
     local.write_text("")
     monkeypatch.setattr(DELIVERY, "JEV_USAGE", local)
+    monkeypatch.setattr(DELIVERY, "JEV_REMOTE_SSH", "jev-host")
     def failed(*args, **kwargs):
         raise DELIVERY.subprocess.CalledProcessError(1, "ssh")
     monkeypatch.setattr(DELIVERY.subprocess, "run", failed)
@@ -327,6 +346,7 @@ def test_jev_combines_desktop_and_remote_receipts_without_duplicates(tmp_path, m
     local = tmp_path / "jev.jsonl"
     local.write_text(json.dumps(row))
     monkeypatch.setattr(DELIVERY, "JEV_USAGE", local)
+    monkeypatch.setattr(DELIVERY, "JEV_REMOTE_SSH", "jev-host")
     remote = json.dumps(row) + "\n" + json.dumps({**row, "id": "jev-2"})
     monkeypatch.setattr(DELIVERY.subprocess, "run", lambda *args, **kwargs:
                         DELIVERY.subprocess.CompletedProcess("ssh", 0, remote))

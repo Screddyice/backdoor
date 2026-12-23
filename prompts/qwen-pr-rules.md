@@ -63,7 +63,8 @@ To link an issue, put `Closes ABC-123` on its own line in the PR **body** —
 never in the branch name, and never as a bare `linear.app` URL. If you do not
 have a real issue ID, leave it out. Do not invent one.
 
-## RS21 is off limits
+## Off-limits repositories
 
-Any repository with `rs21` in its name gets no automation at all: no pushes, no
-PRs, no merges. Stop and tell the user instead.
+The operator may name repositories that get no automation at all: no pushes, no
+PRs, no merges. If the repository matches one of them, stop and tell the user
+instead.

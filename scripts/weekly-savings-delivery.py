@@ -28,9 +28,9 @@ spec.loader.exec_module(report)
 PACIFIC = ZoneInfo("America/Los_Angeles")
 STATE_DIR = Path(os.environ.get("SAVINGS_STATE_DIR", Path.home() / ".claude/state/weekly-savings"))
 QWEN_USAGE = Path(os.environ.get("SAVINGS_QWEN_USAGE", Path.home() / ".qwen/usage_record.jsonl"))
-REMOTE_SSH = os.environ.get("SAVINGS_REMOTE_SSH", "hermes@5.161.126.205")
+REMOTE_SSH = os.environ.get("SAVINGS_REMOTE_SSH", "")
 REMOTE_STATE_DIR = os.environ.get("SAVINGS_REMOTE_STATE_DIR", "/home/hermes/.hermes/savings")
-JEV_REMOTE_SSH = os.environ.get("SAVINGS_JEV_REMOTE_SSH", "neb-ops-gcp")
+JEV_REMOTE_SSH = os.environ.get("SAVINGS_JEV_REMOTE_SSH", "")
 JEV_USAGE = Path(os.environ.get("SAVINGS_JEV_USAGE", Path.home() / ".config/jev/usage.jsonl"))
 PRICES_URL = "https://openrouter.ai/api/v1/models"
 MODEL_IDS = ("anthropic/claude-opus-5",)
@@ -40,6 +40,13 @@ MINUTE = 7
 
 class DataUnavailable(Exception):
     pass
+
+
+def required(value, name):
+    """Private hosts and accounts have no default; name the missing setting."""
+    if not value:
+        raise DataUnavailable(f"Set {name}")
+    return value
 
 
 def cycle_for(now, include_expired=False):
@@ -239,10 +246,11 @@ def ledger_usage(text, start, end, deduplicate=False):
 
 
 def jev_usage(start, end):
+    remote = required(JEV_REMOTE_SSH, "SAVINGS_JEV_REMOTE_SSH")
     try:
         desktop_receipts = JEV_USAGE.read_text()
         result = subprocess.run(
-            ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=8", JEV_REMOTE_SSH,
+            ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=8", remote,
              "cat ~/.config/jev/usage.jsonl"],
             check=True, capture_output=True, text=True, timeout=45)
     except (OSError, subprocess.CalledProcessError, subprocess.TimeoutExpired) as exc:
@@ -354,8 +362,9 @@ def billing_state_from_messages(messages, now):
 
 
 def billing_state(now):
-    account = os.environ.get("SAVINGS_BILLING_ACCOUNT", report.EMAIL_FROM)
-    expected_email = os.environ.get("SAVINGS_BILLING_EMAIL", "admin@teamnebula.ai")
+    account = required(os.environ.get("SAVINGS_BILLING_ACCOUNT", report.EMAIL_FROM),
+                       "SAVINGS_BILLING_ACCOUNT")
+    expected_email = required(os.environ.get("SAVINGS_BILLING_EMAIL"), "SAVINGS_BILLING_EMAIL")
     def execute(slug, payload):
         try:
             result = subprocess.run(
@@ -489,15 +498,16 @@ def publish_snapshot(cycle):
     local = snapshot_path(cycle)
     target = f"{REMOTE_STATE_DIR}/{local.name}"
     staged = f"{target}.tmp"
+    remote = required(REMOTE_SSH, "SAVINGS_REMOTE_SSH")
     try:
         subprocess.run(["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=7",
-                        REMOTE_SSH, f"install -d -m 700 {shlex.quote(REMOTE_STATE_DIR)}"],
+                        remote, f"install -d -m 700 {shlex.quote(REMOTE_STATE_DIR)}"],
                        check=True, capture_output=True, timeout=15)
         subprocess.run(["scp", "-q", "-o", "BatchMode=yes", "-o", "ConnectTimeout=7",
-                        str(local), f"{REMOTE_SSH}:{staged}"],
+                        str(local), f"{remote}:{staged}"],
                        check=True, capture_output=True, timeout=20)
         subprocess.run(["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=7",
-                        REMOTE_SSH, f"chmod 600 {shlex.quote(staged)} && "
+                        remote, f"chmod 600 {shlex.quote(staged)} && "
                         f"mv {shlex.quote(staged)} {shlex.quote(target)}"],
                        check=True, capture_output=True, timeout=15)
     except (OSError, subprocess.CalledProcessError, subprocess.TimeoutExpired) as exc:
@@ -623,6 +633,8 @@ def email_body(snapshot):
 
 
 def send(snapshot):
+    required(report.EMAIL_FROM, "SAVINGS_EMAIL_FROM_ACCOUNT")
+    required(report.EMAIL_TO, "SAVINGS_EMAIL_TO")
     value = snapshot["subscription_value"]
     headline = (f"${value['net_value_usd']:,.4f} estimated Codex subscription value preserved"
                 if value["status"] == "estimated" else "Codex subscription value estimate unavailable")

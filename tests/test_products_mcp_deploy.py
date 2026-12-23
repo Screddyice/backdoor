@@ -20,16 +20,19 @@ def test_product_runtime_overrides_load_after_shared_credential_files() -> None:
     credential_file = "%h/.config/products-mcp/%i.env"
     runtime_file = "%h/backdoor-products-mcp/deploy/products-mcp-%i.env"
 
+    local_file = "EnvironmentFile=%h/.config/products-mcp/%i.local.env"
+
     assert "/root/" not in unit
     assert credential_file in unit
     assert runtime_file in unit
     assert unit.index(runtime_file) > unit.index(credential_file)
+    assert unit.index(local_file) > unit.index(runtime_file)
 
 
 def test_product_runtimes_have_unique_oauth_and_network_boundaries() -> None:
     products = {
         "hypercrawl": ("8011", "hypercrawl-mcp.teamnebula.ai"),
-        "hyperscale": ("8012", "hyperscale-mcp.5-161-126-205.sslip.io"),
+        "hyperscale": ("8012", "hyperscale-mcp.example.com"),
     }
 
     for product, (port, hostname) in products.items():
