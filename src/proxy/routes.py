@@ -1833,6 +1833,11 @@ async def health(request: Request, settings: Settings = Depends(get_settings)):
 async def passthrough_any(path: str, request: Request, settings: Settings = Depends(get_settings)):
     if settings.router_mode != "hybrid":
         raise HTTPException(status_code=404, detail="Not found")
+    # /backend-api is ChatGPT's namespace. codex_routes serves the few paths Codex
+    # needs; anything else there carries a ChatGPT login that must not be relayed
+    # to Anthropic. This also catches a known path called with the wrong method.
+    if path.lstrip("/").split("/", 1)[0].lower() == "backend-api":
+        raise HTTPException(status_code=404, detail="Unsupported ChatGPT route")
     relayed = await _guarded_passthrough(
         request, await _read_bounded_body(request, settings), settings
     )

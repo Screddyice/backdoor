@@ -722,6 +722,8 @@ Leave `model_context_window` and `model_auto_compact_token_limit` unset. Codex u
 
 While ChatGPT inference works, Backdoor relays the original request, OAuth headers, response status, and SSE bytes. Backdoor sends cloud traffic without parsing it or applying Qwen's 32K check. ChatGPT enforces the selected cloud model's input limit. Codex compaction requests also stay on the ChatGPT relay. Codex sends account, plugin, and other hosted traffic to ChatGPT because Backdoor replaces the inference provider alone.
 
+Backdoor relays three Codex endpoints: `GET /models`, `POST /responses` and `POST /responses/compact`. Any other request under `/backend-api` gets a `404` from Backdoor. It is never passed on to Anthropic, because it carries your ChatGPT login.
+
 The relay accepts request bodies up to 64 MiB by default. This is a transport safety ceiling, not a model token limit. Set `CODEX_MAX_REQUEST_BYTES` only when a client must send a larger encoded request.
 
 After an eligible failure persists for 20 seconds, the Codex breaker routes the turn to `qwen3.5:4b-64k` through Ollama. Transport failures and `429,500,502,503,504,529` responses count. HTTP `400`, `401`, and `403` never count, so a malformed request or broken login remains visible instead of being hidden by Qwen.
