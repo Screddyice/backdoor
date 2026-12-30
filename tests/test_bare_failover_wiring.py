@@ -180,7 +180,10 @@ async def test_stripped_size_picks_the_tier(offline_app):
     from src.proxy.models import MessagesRequest
     from src.proxy.tokens import count_messages
 
-    req = MessagesRequest.model_validate(_harness_request())
+    # Keep the raw body above 54k with either cl100k or the offline 4-char estimate.
+    body = _harness_request()
+    body["messages"][-1]["content"][0]["content"] = " log" * 60_000
+    req = MessagesRequest.model_validate(body)
     raw = count_messages(req.messages, req.system, req.tools)
     bare = make_bare(req)
     stripped = count_messages(bare.messages, bare.system, bare.tools)
@@ -310,8 +313,11 @@ async def test_profile_mode_normal_session_stays_put(monkeypatch):
         provider_context_tokens=131_072,
         route_max_input_tokens=28_000,
     )
+    # This case needs an ordinary prompt below 28k under both token counters.
+    body = _route_request(turns=1)
+    body["system"] = "Summarize the conversation."
     try:
-        resp = await _post(app, _route_request(turns=1))
+        resp = await _post(app, body)
     finally:
         app.dependency_overrides.clear()
 
